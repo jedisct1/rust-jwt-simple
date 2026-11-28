@@ -391,6 +391,7 @@ impl CWTToken {
             JWTError::CWTDecodingError
         );
         jwt_header.mix_cwt(protected)?;
+        let protected_content_type = jwt_header.content_type.clone();
         jwt_header.mix_cwt(unprotected)?;
 
         // Reject unsupported critical header extensions before accepting the token.
@@ -415,8 +416,7 @@ impl CWTToken {
 
         if let Some(required_content_type) = &options.required_content_type {
             let required_content_type_uc = required_content_type.to_uppercase();
-            let content_type_uc = jwt_header
-                .content_type
+            let content_type_uc = protected_content_type
                 .ok_or(JWTError::RequiredContentTypeMismatch)?
                 .to_uppercase();
             ensure!(
