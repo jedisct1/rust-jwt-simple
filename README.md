@@ -559,7 +559,8 @@ options.required_signature_type = Some("JWT".into());
 options.required_content_type = Some("foo+jwt".into());
 ```
 
-When validating CWTs, note that CWTs do not have a `content_type` field in their header, and therefore attempting to match a specific one by setting `required_content_type` during validation will **always result in an error**.
+When validating CWTs, note that signature types are not supported, and therefore attempting to match a specific one by setting `required_signature_type` during validation will **always result in an error**.
+`required_content_type` is only compared against the content type from the protected header.
 
 
 ## Working around compilation issues with the `boring` crate
