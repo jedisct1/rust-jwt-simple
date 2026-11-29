@@ -18,8 +18,6 @@ use crate::algorithms::jwk::{
 };
 use crate::claims::*;
 use crate::common::*;
-#[cfg(feature = "cwt")]
-use crate::cwt_token::*;
 use crate::error::*;
 use crate::jwt_header::*;
 use crate::token::*;
@@ -434,39 +432,6 @@ pub trait RSAPublicKeyLike {
             },
             |_salt: Option<&[u8]>| Ok(()),
         )
-    }
-
-    #[cfg(feature = "cwt")]
-    fn verify_cwt_token<CustomClaims: DeserializeOwned>(
-        &self,
-        token: &[u8],
-        options: Option<VerificationOptions>,
-    ) -> Result<JWTClaims<NoCustomClaims>, Error> {
-        CWTToken::verify(
-            Self::jwt_alg_name(),
-            token,
-            options,
-            |authenticated, signature| {
-                let digest = Self::hash();
-                let pkey = PKey::from_rsa(self.public_key().as_ref().clone())?;
-                let mut verifier = Verifier::new(digest, &pkey)?;
-                verifier.set_rsa_padding(self.padding_scheme())?;
-                verifier.update(authenticated.as_bytes())?;
-                if !(verifier
-                    .verify(signature)
-                    .map_err(|_| JWTError::InvalidSignature)?)
-                {
-                    bail!(JWTError::InvalidSignature);
-                }
-                Ok(())
-            },
-        )
-    }
-
-    /// Decode CWT token metadata that can be useful prior to signature/tag verification
-    #[cfg(feature = "cwt")]
-    fn decode_cwt_metadata(&self, token: impl AsRef<[u8]>) -> Result<TokenMetadata, Error> {
-        CWTToken::decode_metadata(token)
     }
 }
 

@@ -17,8 +17,6 @@ jobs:
       - uses: actions/checkout@v2
       - name: build
         run: cargo build
-      - name: build with cwt
-        run: cargo build --features="cwt"
       - name: pure rust implementations
         run: cargo build --no-default-features --features="pure-rust"
       - name: wasm32-freestanding build

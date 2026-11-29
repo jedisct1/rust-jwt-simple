@@ -30,7 +30,6 @@
 //! - [Creating and attaching key identifiers](#creating-and-attaching-key-identifiers)
 //! - [Mitigations against replay attacks](#mitigations-against-replay-attacks)
 //! - [Salted keys](#salted-keys)
-//! - [CWT (CBOR) support](#cwt-cbor-support)
 //! - [Specifying header options](#specifying-header-options)
 //! - [Validating content and signature types](#validating-content-and-signature-types)
 //! - [Working around compilation issues with the `boring` crate](#working-around-compilation-issues-with-the-boring-crate)
@@ -151,6 +150,8 @@
 //! options.max_validity = Some(Duration::from_hours(1));
 //! // Reject tokens if they don't include an issuer from that set
 //! options.allowed_issuers = Some(HashSet::from_strings(&["example app"]));
+//! // Reject tokens larger than what the application expects (the default limit is 1 MB)
+//! options.max_token_length = Some(4096);
 //!
 //! // see the documentation for the full list of available options
 //!
@@ -628,16 +629,6 @@
 //! let claims = key.verify_token::<NoCustomClaims>(&token, None)?;
 //! ```
 //!
-//! ### CWT (CBOR) support
-//!
-//! The development code includes a `cwt` cargo feature that enables experimental parsing and validation of CWT tokens.
-//!
-//! Please note that CWT doesn't support custom claims. The required identifiers [haven't been standardized yet](https://www.iana.org/assignments/cwt/cwt.xhtml).
-//!
-//! Also, the existing Rust crates for JSON and CBOR deserialization are not safe. An untrusted party can send a serialized object that requires a lot of memory and CPU to deserialize. Band-aids have been added for JSON, but with the current Rust tooling, it would be tricky to implement for CBOR.
-//!
-//! As a mitigation, we highly recommend rejecting tokens that would be too large in the context of your application. That can be done with the `max_token_length` verification option.
-//!
 //! ### Specifying header options
 //!
 //! It is possible to change the content type (`cty`) and signature type (`typ`) fields of a signed JWT by using the `sign_with_options`/`authenticate_with_options` functions and passing in a `HeaderOptions` struct:
@@ -661,9 +652,6 @@
 //! options.required_signature_type = Some("JWT".into());
 //! options.required_content_type = Some("foo+jwt".into());
 //! ```
-//!
-//! When validating CWTs, note that CWTs do not have a `content_type` field in their header, and therefore attempting to match a specific one by setting `required_content_type` during validation will **always result in an error**.
-//!
 //!
 //! ## Working around compilation issues with the `boring` crate
 //!
@@ -709,8 +697,6 @@ compile_error!("jwt-simple: the `optimal` feature is required when the `pure-rus
 pub mod algorithms;
 pub mod claims;
 pub mod common;
-#[cfg(feature = "cwt")]
-pub mod cwt_token;
 #[cfg(feature = "jwe")]
 pub mod jwe_header;
 #[cfg(feature = "jwe")]
@@ -746,8 +732,6 @@ pub mod prelude {
     pub use crate::algorithms::*;
     pub use crate::claims::*;
     pub use crate::common::*;
-    #[cfg(feature = "cwt")]
-    pub use crate::cwt_token::*;
     #[cfg(feature = "jwe")]
     pub use crate::jwe_token::{DecryptionOptions, EncryptionOptions, JWEToken, JWETokenMetadata};
     pub use crate::token::*;

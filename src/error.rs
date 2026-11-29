@@ -7,8 +7,6 @@ pub enum JWTError {
     InternalError(String),
     #[error("JWT compact encoding error")]
     CompactEncodingError,
-    #[error("CWT decoding error")]
-    CWTDecodingError,
     #[error("JWT header too large")]
     HeaderTooLarge,
     #[error("JWT algorithm mismatch")]
@@ -73,8 +71,6 @@ pub enum JWTError {
     TokenTooLong,
     #[error("Missing salt")]
     MissingSalt,
-    #[error("Duplicate claim key in CWT: {0}")]
-    DuplicateCWTClaimKey(String),
     #[error("Weak key (shorter than the minimum size for its algorithm)")]
     WeakKey,
     #[error("JWE decryption failed")]

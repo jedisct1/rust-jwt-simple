@@ -15,8 +15,6 @@ include = ["src/**/*.rs", "benches/**/*.rs", "README.md", "LICENSE", "Cargo.toml
 [dependencies]
 anyhow = "1.0.104"
 blake2b_simd = "1.0.5"
-binstring = { version = "0.1.8", optional = true }
-ciborium = { version = "0.2.2", optional = true }
 coarsetime = "0.1.38"
 ct-codecs = "1.1.8"
 ed25519-compact = { version = "2.6.1", features = ["pem"] }
@@ -44,7 +42,6 @@ benchmark-simple = "0.2.0"
 
 [features]
 default = ["optimal", "jwe"]
-cwt = ["ciborium", "dep:binstring"]
 jwe = []
 optimal = ["boring"]
 # Note: to emulate boringssl, "default-features = false" is required in addition to "pure-rust".

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::convert::TryInto;
 
 use coarsetime::{Clock, Duration, UnixTimeStamp};
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder, Hex};
+use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
@@ -356,7 +356,7 @@ impl<T: ToString> From<T> for Audiences {
 ///     Duration::from_hours(1)
 /// ).with_issuer("auth.example.com");
 /// ```
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JWTClaims<CustomClaims> {
     /// The "Issued At" (`iat`) claim - identifies the time at which the JWT was issued.
     ///
@@ -446,9 +446,6 @@ pub struct JWTClaims<CustomClaims> {
     /// While traditionally used for preventing replay attacks by storing all issued IDs,
     /// this is challenging to scale. A more practical approach is to use timestamps.
     ///
-    /// This field supports binary data through the custom Debug implementation that will
-    /// display non-UTF8 data as hex-encoded strings.
-    ///
     /// This field is optional and can be set using the `with_jwt_id()` method.
     #[serde(rename = "jti", default, skip_serializing_if = "Option::is_none")]
     pub jwt_id: Option<String>,
@@ -458,9 +455,6 @@ pub struct JWTClaims<CustomClaims> {
     /// A nonce is a random value generated for use exactly once, which can be used to
     /// prevent replay attacks. When a new JWT is issued, the nonce can be stored
     /// temporarily and then checked when validating subsequent tokens.
-    ///
-    /// This field supports binary data through the custom Debug implementation that will
-    /// display non-UTF8 data as hex-encoded strings.
     ///
     /// This field is optional and can be set using the `with_nonce()` or `create_nonce()` methods.
     #[serde(rename = "nonce", default, skip_serializing_if = "Option::is_none")]
@@ -475,56 +469,6 @@ pub struct JWTClaims<CustomClaims> {
     /// to include custom data.
     #[serde(flatten)]
     pub custom: CustomClaims,
-}
-
-/// Custom Debug implementation for JWTClaims to handle binary data fields.
-///
-/// This implementation ensures that the `jwt_id` and `nonce` fields are displayed correctly,
-/// even if they contain non-UTF8 data:
-/// - For valid UTF-8 strings, displays them normally as strings
-/// - For strings containing invalid UTF-8 sequences, displays them as hex-encoded values
-///
-/// This is necessary because JWT tokens can contain binary data in these fields when used
-/// with CBOR Web Tokens (CWT) or when binary data is base64-encoded into JWT claims.
-impl<CustomClaims: std::fmt::Debug> std::fmt::Debug for JWTClaims<CustomClaims> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Helper function to format potentially non-UTF8 strings
-        let format_binary_string = |s: &[u8]| -> String {
-            if std::str::from_utf8(s).is_ok() {
-                // If the string contains only valid UTF-8, display it as a normal string
-                format!("Some(\"{}\")", String::from_utf8_lossy(s))
-            } else {
-                // If the string contains invalid UTF-8, display it as hex
-                let hex_encoded = Hex::encode_to_string(s).unwrap_or_default();
-                format!("Some(hex: \"{}\")", hex_encoded)
-            }
-        };
-
-        // Format jwt_id, handling binary data
-        let jwt_id_display = match &self.jwt_id {
-            Some(id) => format_binary_string(id.as_bytes()),
-            None => "None".to_string(),
-        };
-
-        // Format nonce, handling binary data
-        let nonce_display = match &self.nonce {
-            Some(nonce) => format_binary_string(nonce.as_bytes()),
-            None => "None".to_string(),
-        };
-
-        // Build debug representation with properly formatted fields
-        f.debug_struct("JWTClaims")
-            .field("issued_at", &self.issued_at)
-            .field("expires_at", &self.expires_at)
-            .field("invalid_before", &self.invalid_before)
-            .field("issuer", &self.issuer)
-            .field("subject", &self.subject)
-            .field("audiences", &self.audiences)
-            .field("jwt_id", &format_args!("{}", jwt_id_display))
-            .field("nonce", &format_args!("{}", nonce_display))
-            .field("custom", &self.custom)
-            .finish()
-    }
 }
 
 impl<CustomClaims> JWTClaims<CustomClaims> {
@@ -1139,26 +1083,8 @@ mod tests {
     fn debug_displays_jwt_id_correctly() {
         let exp = Duration::from_mins(10);
 
-        // Test valid UTF-8
         let claims1 = Claims::create(exp).with_jwt_id("valid-utf8-jwt-id");
         let debug_str1 = format!("{:?}", claims1);
         assert!(debug_str1.contains("jwt_id: Some(\"valid-utf8-jwt-id\")"));
-
-        // Create a binary JWT ID containing bytes that cannot be represented as valid UTF-8
-        // We'll use a base64-encoded string with deliberately non-UTF8 bytes
-        let binary_jwt_id =
-            Base64UrlSafeNoPadding::encode_to_string(vec![0xff, 0x00, 0xfe, 0x7f]).unwrap();
-
-        // Create claims with the JWT ID containing binary data
-        let claims2 = Claims::create(exp).with_jwt_id(binary_jwt_id);
-
-        // We need to modify the test assertion. Since we're representing the binary data
-        // with a valid base64-encoded string (which is valid UTF-8), it will be displayed
-        // as a regular string, not as hex. However, we still want to check that the Debug
-        // implementation works correctly.
-        let debug_str2 = format!("{:?}", claims2);
-
-        // The JWT ID will be displayed normally, so we'll just check the basic formatting
-        assert!(debug_str2.contains("jwt_id: Some("));
     }
 }

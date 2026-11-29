@@ -28,7 +28,6 @@
     - [JWT key identifiers](#jwt-key-identifiers)
     - [Mitigating JWT replay attacks](#mitigating-jwt-replay-attacks)
     - [Salted keys](#salted-keys)
-    - [CWT (CBOR) support](#cwt-cbor-support)
     - [Setting JWT header options](#setting-jwt-header-options)
     - [Validating JWT content and signature types](#validating-jwt-content-and-signature-types)
   - [Working around compilation issues with the `boring` crate](#working-around-compilation-issues-with-the-boring-crate)
@@ -152,6 +151,8 @@ options.time_tolerance = Some(Duration::from_mins(15));
 options.max_validity = Some(Duration::from_hours(1));
 // Reject tokens if they don't include an issuer from that set
 options.allowed_issuers = Some(HashSet::from_strings(&["example app"]));
+// Reject tokens larger than what the application expects (the default limit is 1 MB)
+options.max_token_length = Some(4096);
 
 // see the documentation for the full list of available options
 
@@ -525,16 +526,6 @@ key.attach_salt(verifier_salt)?;
 let claims = key.verify_token::<NoCustomClaims>(&jwt, None)?;
 ```
 
-### CWT (CBOR) support
-
-The development code includes a `cwt` cargo feature that enables experimental parsing and validation of CWT tokens.
-
-Please note that CWT doesn't support custom claims. The required identifiers [haven't been standardized yet](https://www.iana.org/assignments/cwt/cwt.xhtml).
-
-Also, the existing Rust crates for JSON and CBOR deserialization are not safe. An untrusted party can send a serialized object that requires a lot of memory and CPU to deserialize. Band-aids have been added for JSON, but with the current Rust tooling, it would be tricky to implement for CBOR.
-
-As a mitigation, we highly recommend rejecting tokens that would be too large in the context of your application. That can be done with the `max_token_length` verification option.
-
 ### Setting JWT header options
 
 It is possible to change the content type (`cty`) and signature type (`typ`) fields of a signed JWT by using the `sign_with_options`/`authenticate_with_options` functions and passing in a `HeaderOptions` struct:
@@ -558,10 +549,6 @@ By default, `jwt_simple` ignores the `content_type` field when doing validation,
 options.required_signature_type = Some("JWT".into());
 options.required_content_type = Some("foo+jwt".into());
 ```
-
-When validating CWTs, note that signature types are not supported, and therefore attempting to match a specific one by setting `required_signature_type` during validation will **always result in an error**.
-`required_content_type` is only compared against the content type from the protected header.
-
 
 ## Working around compilation issues with the `boring` crate
 
