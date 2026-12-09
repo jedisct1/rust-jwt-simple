@@ -31,3 +31,5 @@ pub use self::jwe::*;
 pub use self::jwk::MAX_JWK_LENGTH;
 pub use self::mldsa::*;
 pub use self::rsa::*;
+#[cfg(feature = "uov")]
+pub use self::uov::*;
