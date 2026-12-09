@@ -18,6 +18,7 @@ use crate::error::*;
 /// Larger documents are rejected before being parsed.
 ///
 /// A complete 4096-bit RSA private key takes about 3.2 KB.
+/// UOV keys can be larger, to fit their public key.
 pub const MAX_JWK_LENGTH: usize = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

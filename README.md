@@ -17,6 +17,7 @@
       - [ES384](#es384)
       - [ML-DSA](#ml-dsa)
       - [FN-DSA](#fn-dsa)
+      - [UOV](#uov)
   - [JWT encryption with JWE](#jwt-encryption-with-jwe)
     - [RSA-OAEP key management](#rsa-oaep-key-management)
     - [AES Key Wrap](#aes-key-wrap)
@@ -65,6 +66,7 @@ It supports signing with JWS, encryption with JWE, and custom claims, while avoi
 | `ML-DSA-65`        | ML-DSA-65 (FIPS 204, post-quantum)    |
 | `ML-DSA-87`        | ML-DSA-87 (FIPS 204, post-quantum)    |
 | `FN-DSA-512`       | FN-DSA-512 (Falcon, experimental)     |
+| `UOV-Is`           | uov-Is (multivariate, experimental)   |
 
 JWE (JSON Web Encryption) is also supported with the following key management algorithms:
 
@@ -240,6 +242,32 @@ Keys and signatures use the encodings of the `fn-dsa` crate, which follows what 
 They don't interoperate with Falcon (round 3) implementations or with the examples of the current JOSE draft, and they may change in a future version.
 
 And signing (not verification) is much slower on WebAssembly, where floating-point operations are emulated.
+
+#### UOV
+
+UOV is another post-quantum signature scheme, with tiny signatures: 96 bytes for uov-Is, instead of 2420 bytes for ML-DSA-44.
+The catch is the public key, which takes 412,160 bytes.
+
+Support for it is experimental, and requires the `uov` Cargo feature:
+
+```toml
+[dependencies]
+jwt-simple = { version = "0.15", features = ["uov"] }
+```
+
+```rust
+use jwt_simple::prelude::*;
+
+// create a new key pair for the `UOV-Is` JWT algorithm
+let key_pair = UOVIsKeyPair::generate();
+
+// a public key can be extracted from a key pair:
+let public_key = key_pair.public_key();
+```
+
+UOV isn't standardized yet, and no JOSE identifier has been registered for it, so the `UOV-Is` name and the key formats may change.
+
+A key pair is serialized as its 32-byte seed (`to_bytes()`/`from_bytes()`), and a public key as its raw representation.
 
 Keys can be exported as bytes for later reuse, and imported from bytes or, for RSA, from individual parameters, DER-encoded data or PEM-encoded data.
 These keys can also be saved and loaded as [JSON Web Keys](#json-web-keys-jwk).

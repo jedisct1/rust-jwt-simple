@@ -17,6 +17,7 @@
 //! - [ES384](#es384)
 //! - [ML-DSA](#ml-dsa)
 //! - [FN-DSA](#fn-dsa)
+//! - [UOV](#uov)
 //! - [JWE (Encrypted tokens)](#jwe-encrypted-tokens)
 //! - [RSA-OAEP key management](#rsa-oaep-key-management)
 //! - [AES Key Wrap](#aes-key-wrap)
@@ -65,6 +66,7 @@
 //! | `ML-DSA-65`        | ML-DSA-65 (FIPS 204, post-quantum)    |
 //! | `ML-DSA-87`        | ML-DSA-87 (FIPS 204, post-quantum)    |
 //! | `FN-DSA-512`       | FN-DSA-512 (Falcon, experimental)     |
+//! | `UOV-Is`           | uov-Is (multivariate, experimental)   |
 //!
 //! JWE (JSON Web Encryption) is also supported with the following key management algorithms:
 //!
@@ -235,6 +237,27 @@
 //!
 //! A key pair is serialized as its 1345-byte private key (`to_bytes()`/`from_bytes()`), and a public key as its 897-byte raw representation.
 //! Signing is much slower on WebAssembly, where floating-point operations are emulated.
+//!
+//! #### UOV
+//!
+//! UOV is another post-quantum signature scheme, with tiny signatures: 96 bytes for uov-Is, instead of 2420 bytes for ML-DSA-44.
+//! The catch is the public key, which takes 412,160 bytes.
+//!
+//! Support for it is experimental, and requires the `uov` Cargo feature.
+//!
+//! ```rust,ignore
+//! use jwt_simple::prelude::*;
+//!
+//! // create a new key pair for the `UOV-Is` JWT algorithm
+//! let key_pair = UOVIsKeyPair::generate();
+//!
+//! // a public key can be extracted from a key pair:
+//! let public_key = key_pair.public_key();
+//! ```
+//!
+//! UOV isn't standardized yet, and no JOSE identifier has been registered for it, so the `UOV-Is` name and the key formats may change.
+//!
+//! A key pair is serialized as its 32-byte seed (`to_bytes()`/`from_bytes()`), and a public key as its raw representation.
 //!
 //! Keys can be exported as bytes for later reuse, and imported from bytes or, for RSA, from individual parameters, DER-encoded data or PEM-encoded data.
 //! Every asymmetric key can also be imported and exported as a
@@ -420,7 +443,7 @@
 //! ```
 //!
 //! The same `from_jwk()`, `to_jwk()` and `jwk_thumbprint()` methods exist on the
-//! Ed25519, ES256, ES384, ES256K, RS*, PS*, ML-DSA and FN-DSA key types, and on the RSA-OAEP,
+//! Ed25519, ES256, ES384, ES256K, RS*, PS*, ML-DSA, FN-DSA and UOV key types, and on the RSA-OAEP,
 //! ECDH-ES and X25519 JWE keys.
 //! Symmetric keys have no JWK support.
 //!
@@ -452,6 +475,7 @@
 //! - Documents larger than 8192 bytes (`MAX_JWK_LENGTH`) are rejected before being
 //!   parsed, whitespace and unknown members included.
 //!   A complete 4096-bit RSA private key takes about 3.2 KB.
+//!   UOV keys can be larger, to fit their public key.
 //!
 //! - A document must be a single JSON object without duplicate member names.
 //!   Known members must have the right type, and are never allowed to be `null`.
@@ -488,6 +512,7 @@
 //! | RS\*, PS\*, RSA-OAEP | `RSA`                             | `n`, `e`       | `d`, `p`, `q`, `dp`, `dq`, `qi` |
 //! | ML-DSA               | `AKP` (`alg` is required)         | `pub`          | `priv`, the 32-byte seed        |
 //! | FN-DSA               | `AKP` (`alg` is required)         | `pub`          | `priv`, the encoded private key |
+//! | UOV                  | `AKP` (`alg` is required)         | `pub`          | `priv`, the 32-byte seed        |
 //!
 //! EC coordinates keep their leading zeros, and each coordinate is checked on its own.
 //!
@@ -504,7 +529,7 @@
 //! A key pair and its public key have the same thumbprint, which doesn't depend on
 //! `kid` or any other metadata.
 //!
-//! The thumbprint of an ML-DSA or FN-DSA key also covers its algorithm.
+//! The thumbprint of an ML-DSA, FN-DSA or UOV key also covers its algorithm.
 //!
 //! A thumbprint makes a good key identifier:
 //!
