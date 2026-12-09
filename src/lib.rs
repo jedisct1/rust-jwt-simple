@@ -16,6 +16,7 @@
 //! - [ES256](#es256)
 //! - [ES384](#es384)
 //! - [ML-DSA](#ml-dsa)
+//! - [FN-DSA](#fn-dsa)
 //! - [JWE (Encrypted tokens)](#jwe-encrypted-tokens)
 //! - [RSA-OAEP key management](#rsa-oaep-key-management)
 //! - [AES Key Wrap](#aes-key-wrap)
@@ -63,6 +64,7 @@
 //! | `ML-DSA-44`        | ML-DSA-44 (FIPS 204, post-quantum)    |
 //! | `ML-DSA-65`        | ML-DSA-65 (FIPS 204, post-quantum)    |
 //! | `ML-DSA-87`        | ML-DSA-87 (FIPS 204, post-quantum)    |
+//! | `FN-DSA-512`       | FN-DSA-512 (Falcon, experimental)     |
 //!
 //! JWE (JSON Web Encryption) is also supported with the following key management algorithms:
 //!
@@ -209,6 +211,30 @@
 //! ```
 //!
 //! `MLDSA65KeyPair` and `MLDSA87KeyPair` are also available, for the `ML-DSA-65` and `ML-DSA-87` algorithms. ML-DSA-44 is the recommended choice: its security level is good enough for all practical purposes, and it is much faster than the other variants. A key pair is serialized as its 32-byte seed (`to_bytes()`/`from_bytes()`), and a public key as its raw byte representation.
+//!
+//! #### FN-DSA
+//!
+//! FN-DSA is the upcoming NIST standard (FIPS 206) based on Falcon, another post-quantum signature scheme.
+//! Its signatures are much smaller than ML-DSA's: 666 bytes for FN-DSA-512, instead of 2420 bytes for ML-DSA-44.
+//!
+//! Support for it is experimental, and requires the `fn-dsa` Cargo feature.
+//!
+//! ```rust,ignore
+//! use jwt_simple::prelude::*;
+//!
+//! // create a new key pair for the `FN-DSA-512` JWT algorithm
+//! let key_pair = FNDSA512KeyPair::generate();
+//!
+//! // a public key can be extracted from a key pair:
+//! let public_key = key_pair.public_key();
+//! ```
+//!
+//! FIPS 206 hasn't been published yet.
+//! Keys and signatures use the encodings of the `fn-dsa` crate, which follows what the standard is expected to contain.
+//! They don't interoperate with Falcon (round 3) implementations or with the examples of the current JOSE draft, and they may change in a future version.
+//!
+//! A key pair is serialized as its 1345-byte private key (`to_bytes()`/`from_bytes()`), and a public key as its 897-byte raw representation.
+//! Signing is much slower on WebAssembly, where floating-point operations are emulated.
 //!
 //! Keys can be exported as bytes for later reuse, and imported from bytes or, for RSA, from individual parameters, DER-encoded data or PEM-encoded data.
 //! Every asymmetric key can also be imported and exported as a
@@ -394,7 +420,7 @@
 //! ```
 //!
 //! The same `from_jwk()`, `to_jwk()` and `jwk_thumbprint()` methods exist on the
-//! Ed25519, ES256, ES384, ES256K, RS*, PS* and ML-DSA key types, and on the RSA-OAEP,
+//! Ed25519, ES256, ES384, ES256K, RS*, PS*, ML-DSA and FN-DSA key types, and on the RSA-OAEP,
 //! ECDH-ES and X25519 JWE keys.
 //! Symmetric keys have no JWK support.
 //!
@@ -461,6 +487,7 @@
 //! | ECDH-ES              | `EC`, `P-256`                     | `x`, `y`       | `d`                             |
 //! | RS\*, PS\*, RSA-OAEP | `RSA`                             | `n`, `e`       | `d`, `p`, `q`, `dp`, `dq`, `qi` |
 //! | ML-DSA               | `AKP` (`alg` is required)         | `pub`          | `priv`, the 32-byte seed        |
+//! | FN-DSA               | `AKP` (`alg` is required)         | `pub`          | `priv`, the encoded private key |
 //!
 //! EC coordinates keep their leading zeros, and each coordinate is checked on its own.
 //!
@@ -477,7 +504,7 @@
 //! A key pair and its public key have the same thumbprint, which doesn't depend on
 //! `kid` or any other metadata.
 //!
-//! The thumbprint of an ML-DSA key also covers its algorithm.
+//! The thumbprint of an ML-DSA or FN-DSA key also covers its algorithm.
 //!
 //! A thumbprint makes a good key identifier:
 //!
@@ -969,6 +996,66 @@ a3t0cyDKinOY7JGIwh8DWAa4pfEzgg56yLcilYSSohXeaQV0nR8+rm9J8GUYXjPK
 
         let eddsa_public_key = Ed25519KeyPair::generate().public_key();
         let res = eddsa_public_key.verify_token::<NoCustomClaims>(&token, None);
+        assert!(res.is_err());
+    }
+
+    #[cfg(feature = "fn-dsa")]
+    #[test]
+    fn fndsa512() {
+        #[derive(Serialize, Deserialize)]
+        struct CustomClaims {
+            is_custom: bool,
+        }
+
+        let key_pair = FNDSA512KeyPair::generate();
+        let mut pk = key_pair.public_key();
+        let key_id = pk.create_key_id();
+        let key_pair = key_pair.with_key_id(key_id);
+        let public_key = key_pair.public_key();
+        let custom_claims = CustomClaims { is_custom: true };
+        let claims = Claims::with_custom_claims(custom_claims, Duration::from_secs(86400));
+        let token = key_pair.sign(claims).unwrap();
+        let options = VerificationOptions {
+            required_key_id: Some(key_id.to_string()),
+            ..Default::default()
+        };
+        let claims: JWTClaims<CustomClaims> = public_key
+            .verify_token::<CustomClaims>(&token, Some(options))
+            .unwrap();
+        assert!(claims.custom.is_custom);
+    }
+
+    #[cfg(feature = "fn-dsa")]
+    #[test]
+    fn fndsa_key_round_trip() {
+        let key_pair = FNDSA512KeyPair::generate();
+        let key_pair2 = FNDSA512KeyPair::from_bytes(&key_pair.to_bytes()).unwrap();
+        assert_eq!(key_pair.to_bytes(), key_pair2.to_bytes());
+
+        let public_key = key_pair.public_key();
+        let public_key2 = FNDSA512PublicKey::from_bytes(&public_key.to_bytes()).unwrap();
+        assert_eq!(public_key.to_bytes(), public_key2.to_bytes());
+
+        let claims = Claims::create(Duration::from_secs(86400));
+        let token = key_pair2.sign(claims).unwrap();
+        let _claims = public_key2
+            .verify_token::<NoCustomClaims>(&token, None)
+            .unwrap();
+    }
+
+    #[cfg(feature = "fn-dsa")]
+    #[test]
+    fn fndsa_wrong_key_rejected() {
+        let key_pair = FNDSA512KeyPair::generate();
+        let claims = Claims::create(Duration::from_secs(86400));
+        let token = key_pair.sign(claims).unwrap();
+
+        let other_public_key = FNDSA512KeyPair::generate().public_key();
+        let res = other_public_key.verify_token::<NoCustomClaims>(&token, None);
+        assert!(res.is_err());
+
+        let mldsa_public_key = MLDSA44KeyPair::generate().public_key();
+        let res = mldsa_public_key.verify_token::<NoCustomClaims>(&token, None);
         assert!(res.is_err());
     }
 

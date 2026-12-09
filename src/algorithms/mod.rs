@@ -2,6 +2,8 @@ mod eddsa;
 mod es256;
 mod es256k;
 mod es384;
+#[cfg(feature = "fn-dsa")]
+mod fndsa;
 mod hmac;
 #[cfg(feature = "jwe")]
 pub mod jwe;
@@ -19,6 +21,8 @@ pub use self::eddsa::*;
 pub use self::es256::*;
 pub use self::es256k::*;
 pub use self::es384::*;
+#[cfg(feature = "fn-dsa")]
+pub use self::fndsa::*;
 pub use self::hmac::*;
 #[cfg(feature = "jwe")]
 pub use self::jwe::*;

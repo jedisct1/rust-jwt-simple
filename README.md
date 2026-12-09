@@ -16,6 +16,7 @@
       - [ES256](#es256)
       - [ES384](#es384)
       - [ML-DSA](#ml-dsa)
+      - [FN-DSA](#fn-dsa)
   - [JWT encryption with JWE](#jwt-encryption-with-jwe)
     - [RSA-OAEP key management](#rsa-oaep-key-management)
     - [AES Key Wrap](#aes-key-wrap)
@@ -63,6 +64,7 @@ It supports signing with JWS, encryption with JWE, and custom claims, while avoi
 | `ML-DSA-44`        | ML-DSA-44 (FIPS 204, post-quantum)    |
 | `ML-DSA-65`        | ML-DSA-65 (FIPS 204, post-quantum)    |
 | `ML-DSA-87`        | ML-DSA-87 (FIPS 204, post-quantum)    |
+| `FN-DSA-512`       | FN-DSA-512 (Falcon, experimental)     |
 
 JWE (JSON Web Encryption) is also supported with the following key management algorithms:
 
@@ -210,6 +212,34 @@ let public_key = key_pair.public_key();
 ```
 
 `MLDSA65KeyPair` and `MLDSA87KeyPair` are also available, for the `ML-DSA-65` and `ML-DSA-87` algorithms. ML-DSA-44 is the recommended choice: its security level is good enough for all practical purposes, and it is much faster than the other variants.
+
+#### FN-DSA
+
+FN-DSA is the upcoming NIST standard (FIPS 206) based on Falcon, another post-quantum signature scheme.
+Its signatures are much smaller than ML-DSA's: 666 bytes for FN-DSA-512, instead of 2420 bytes for ML-DSA-44.
+
+Support for it is experimental, and requires the `fn-dsa` Cargo feature:
+
+```toml
+[dependencies]
+jwt-simple = { version = "0.15", features = ["fn-dsa"] }
+```
+
+```rust
+use jwt_simple::prelude::*;
+
+// create a new key pair for the `FN-DSA-512` JWT algorithm
+let key_pair = FNDSA512KeyPair::generate();
+
+// a public key can be extracted from a key pair:
+let public_key = key_pair.public_key();
+```
+
+FIPS 206 hasn't been published yet.
+Keys and signatures use the encodings of the `fn-dsa` crate, which follows what the standard is expected to contain.
+They don't interoperate with Falcon (round 3) implementations or with the examples of the current JOSE draft, and they may change in a future version.
+
+And signing (not verification) is much slower on WebAssembly, where floating-point operations are emulated.
 
 Keys can be exported as bytes for later reuse, and imported from bytes or, for RSA, from individual parameters, DER-encoded data or PEM-encoded data.
 These keys can also be saved and loaded as [JSON Web Keys](#json-web-keys-jwk).

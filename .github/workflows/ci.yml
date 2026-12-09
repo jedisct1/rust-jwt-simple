@@ -27,3 +27,7 @@ jobs:
         run: |
           rustup target add wasm32-wasip1
           cargo build --verbose --target=wasm32-wasip1
+      - name: fn-dsa build
+        run: |
+          cargo build --features=fn-dsa
+          cargo build --target=wasm32-unknown-unknown --features=fn-dsa

@@ -32,16 +32,18 @@ zeroize = "1.9.2"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))'.dependencies]
 boring = { version = "5.5.1", optional = true, features = ["mldsa"] }
-superboring = { version = "0.1.18", optional = true }
+superboring = { version = "0.1.19", optional = true }
 
 [target.'cfg(any(target_arch = "wasm32", target_arch = "wasm64"))'.dependencies]
-superboring = "0.1.18"
+superboring = "0.1.19"
 
 [dev-dependencies]
 benchmark-simple = "0.2.0"
 
 [features]
 default = ["optimal", "jwe"]
+# Experimental until FIPS 206 is out: key and signature formats may still change.
+fn-dsa = ["superboring/fn-dsa"]
 jwe = []
 optimal = ["boring"]
 # Note: to emulate boringssl, "default-features = false" is required in addition to "pure-rust".
