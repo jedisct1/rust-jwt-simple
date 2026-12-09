@@ -13,7 +13,7 @@ readme = "README.md"
 include = ["src/**/*.rs", "benches/**/*.rs", "README.md", "LICENSE", "Cargo.toml"]
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 blake2b_simd = "1.0.5"
 coarsetime = "0.1.38"
 ct-codecs = "1.1.8"
@@ -24,14 +24,14 @@ hmac-sha512 = { version = "1.1.13", features = ["traits011", "sha384"] }
 k256 = { version = "0.14.0", features = ["ecdsa", "std", "pkcs8", "pem"] }
 p256 = { version = "0.14.0", features = ["ecdsa", "std", "pkcs8", "pem", "ecdh"] }
 p384 = { version = "0.14.0", features = ["ecdsa", "std", "pkcs8", "pem"] }
-rand = "0.10.4"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+rand = "0.10.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 thiserror = "2.0.21"
 zeroize = "1.9.2"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))'.dependencies]
-boring = { version = "5.5.1", optional = true, features = ["mldsa"] }
+boring = { version = "5.6.1", optional = true, features = ["mldsa"] }
 superboring = { version = "0.1.19", optional = true }
 
 [target.'cfg(any(target_arch = "wasm32", target_arch = "wasm64"))'.dependencies]
