@@ -127,6 +127,7 @@ pub(crate) struct JwkDescriptor {
     /// Other names accepted on import for the same algorithm.
     pub alg_aliases: &'static [&'static str],
     pub role: KeyRole,
+    pub max_length: usize,
 }
 
 impl JwkDescriptor {
@@ -142,6 +143,7 @@ impl JwkDescriptor {
             alg,
             alg_aliases: &[],
             role,
+            max_length: MAX_JWK_LENGTH,
         }
     }
 
@@ -166,7 +168,7 @@ impl JwkDescriptor {
         members.alg = Some(self.alg);
         members.key_use = Some(self.role.key_use());
         members.kid = kid;
-        let capacity = MAX_JWK_LENGTH + 6 * kid.map_or(0, str::len);
+        let capacity = self.max_length + 6 * kid.map_or(0, str::len);
         let mut out = Vec::with_capacity(capacity);
         serde_json::to_writer(&mut out, &members).expect("JWK serialization");
         String::from_utf8(out).expect("JWK serialization")
@@ -324,7 +326,7 @@ pub(crate) struct Jwk<'a> {
 
 impl<'a> Jwk<'a> {
     pub(crate) fn parse(json: &'a str, descriptor: &JwkDescriptor) -> Result<Self, Error> {
-        ensure!(json.len() <= MAX_JWK_LENGTH, descriptor.error());
+        ensure!(json.len() <= descriptor.max_length, descriptor.error());
         let members: Members<'a> = serde_json::from_str(json).map_err(|_| descriptor.error())?;
         Self::check(members, descriptor)
     }
