@@ -31,3 +31,7 @@ jobs:
         run: |
           cargo build --features=fn-dsa
           cargo build --target=wasm32-unknown-unknown --features=fn-dsa
+      - name: uov build
+        run: |
+          cargo build --features=uov
+          cargo build --target=wasm32-unknown-unknown --features=uov
