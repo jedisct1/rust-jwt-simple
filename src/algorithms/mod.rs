@@ -16,6 +16,8 @@ mod rsa;
 mod rsa_test_keys;
 #[cfg(test)]
 mod test_util;
+#[cfg(feature = "uov")]
+mod uov;
 
 pub use self::eddsa::*;
 pub use self::es256::*;
