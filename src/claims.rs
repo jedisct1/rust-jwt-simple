@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::convert::TryInto;
 
+use base64_turbo::URL_SAFE_NO_PAD;
 use coarsetime::{Clock, Duration, UnixTimeStamp};
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
@@ -805,15 +805,9 @@ impl<CustomClaims> JWTClaims<CustomClaims> {
         self
     }
 
-    /// Creates a cryptographically secure random nonce, attaches it to the claims, and returns it.
+    /// Adds a random nonce to the claims, and returns it.
     ///
-    /// This method generates a 24-byte random nonce, encodes it using Base64UrlSafeNoPadding,
-    /// attaches it to the claims, and returns the generated nonce. This is useful for creating
-    /// tokens with built-in protection against replay attacks.
-    ///
-    /// # Returns
-    ///
-    /// * A string containing the Base64UrlSafeNoPadding-encoded nonce
+    /// Remember that nonce, and set it as the `required_nonce` verification option to be sure that you get this token back, and not an older one.
     ///
     /// # Example
     ///
@@ -828,9 +822,9 @@ impl<CustomClaims> JWTClaims<CustomClaims> {
         let mut raw_nonce = [0u8; 24];
         let mut rng = rand::rng();
         rng.fill_bytes(&mut raw_nonce);
-        let nonce = Base64UrlSafeNoPadding::encode_to_string(raw_nonce).unwrap();
-        self.nonce = Some(nonce);
-        self.nonce.as_deref().unwrap().to_string()
+        let nonce = URL_SAFE_NO_PAD.encode(raw_nonce);
+        self.nonce = Some(nonce.clone());
+        nonce
     }
 }
 

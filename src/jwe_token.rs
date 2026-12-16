@@ -1,6 +1,6 @@
 //! JWE token building and parsing.
 
-use ct_codecs::{Base64UrlSafeNoPadding, Decoder, Encoder};
+use base64_turbo::URL_SAFE_NO_PAD;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::algorithms::jwe::content::{ContentEncryption, CEK};
@@ -88,37 +88,6 @@ impl JWETokenMetadata {
 pub struct JWEToken;
 
 impl JWEToken {
-    /// Build a JWE token.
-    ///
-    /// This function is called by key management implementations to create
-    /// the final JWE compact serialization.
-    ///
-    /// # Arguments
-    /// * `header` - The JWE header
-    /// * `encrypted_key` - The encrypted CEK (or empty for direct key agreement)
-    /// * `iv` - The initialization vector
-    /// * `ciphertext` - The encrypted content
-    /// * `tag` - The authentication tag
-    pub fn build(
-        header: &JWEHeader,
-        encrypted_key: &[u8],
-        iv: &[u8],
-        ciphertext: &[u8],
-        tag: &[u8],
-    ) -> Result<String, Error> {
-        let header_json = serde_json::to_string(header)?;
-        let header_b64 = Base64UrlSafeNoPadding::encode_to_string(&header_json)?;
-        let encrypted_key_b64 = Base64UrlSafeNoPadding::encode_to_string(encrypted_key)?;
-        let iv_b64 = Base64UrlSafeNoPadding::encode_to_string(iv)?;
-        let ciphertext_b64 = Base64UrlSafeNoPadding::encode_to_string(ciphertext)?;
-        let tag_b64 = Base64UrlSafeNoPadding::encode_to_string(tag)?;
-
-        Ok(format!(
-            "{}.{}.{}.{}.{}",
-            header_b64, encrypted_key_b64, iv_b64, ciphertext_b64, tag_b64
-        ))
-    }
-
     /// Build a JWE token from claims.
     ///
     /// This is a helper that serializes claims to JSON before encryption.
@@ -144,23 +113,19 @@ impl JWEToken {
 
         // Build the AAD (ASCII bytes of the base64url-encoded header)
         let header_json = serde_json::to_string(header)?;
-        let header_b64 = Base64UrlSafeNoPadding::encode_to_string(&header_json)?;
+        let header_b64 = URL_SAFE_NO_PAD.encode(&header_json);
         let aad = header_b64.as_bytes();
 
         // Encrypt the plaintext
         let (ciphertext, tag) = content_encryption.encrypt(cek.as_bytes(), &iv, aad, plaintext)?;
         drop(cek); // Zeroize CEK immediately after use
 
-        // Build the final token
-        let encrypted_key_b64 = Base64UrlSafeNoPadding::encode_to_string(&encrypted_key)?;
-        let iv_b64 = Base64UrlSafeNoPadding::encode_to_string(&iv)?;
-        let ciphertext_b64 = Base64UrlSafeNoPadding::encode_to_string(&ciphertext)?;
-        let tag_b64 = Base64UrlSafeNoPadding::encode_to_string(&tag)?;
-
-        Ok(format!(
-            "{}.{}.{}.{}.{}",
-            header_b64, encrypted_key_b64, iv_b64, ciphertext_b64, tag_b64
-        ))
+        let mut token = header_b64;
+        for segment in [&encrypted_key, &iv, &ciphertext, &tag] {
+            token.push('.');
+            URL_SAFE_NO_PAD.encode_string(segment, &mut token);
+        }
+        Ok(token)
     }
 
     /// Parse and decrypt a JWE token.
@@ -193,7 +158,7 @@ impl JWEToken {
         let max_header_len = options.max_header_length.unwrap_or(MAX_JWE_HEADER_LENGTH);
         ensure!(header_b64.len() <= max_header_len, JWTError::HeaderTooLarge);
 
-        let header_bytes = Base64UrlSafeNoPadding::decode_to_vec(header_b64, None)?;
+        let header_bytes = URL_SAFE_NO_PAD.decode(header_b64)?;
         let header: JWEHeader = serde_json::from_slice(&header_bytes)?;
 
         // RFC 7516 requires rejecting unrecognized critical extensions, and we support none.
@@ -221,26 +186,25 @@ impl JWEToken {
         // Every segment but the ciphertext has a size these algorithms fix, so an inflated one
         // costs nothing to reject while still encoded.
         ensure!(
-            encrypted_key_b64.len()
-                <= Base64UrlSafeNoPadding::encoded_len(MAX_JWE_ENCRYPTED_KEY_LENGTH)?,
+            encrypted_key_b64.len() <= URL_SAFE_NO_PAD.encoded_len(MAX_JWE_ENCRYPTED_KEY_LENGTH),
             JWTError::InvalidJWEFormat
         );
         ensure!(
-            iv_b64.len() == Base64UrlSafeNoPadding::encoded_len(content_encryption.iv_size())?,
+            iv_b64.len() == URL_SAFE_NO_PAD.encoded_len(content_encryption.iv_size()),
             JWTError::InvalidIV
         );
         ensure!(
-            tag_b64.len() == Base64UrlSafeNoPadding::encoded_len(content_encryption.tag_size())?,
+            tag_b64.len() == URL_SAFE_NO_PAD.encoded_len(content_encryption.tag_size()),
             JWTError::InvalidJWEAuthTag
         );
 
         // Nothing decodes the ciphertext until a CEK exists.
-        let encrypted_key = Base64UrlSafeNoPadding::decode_to_vec(encrypted_key_b64, None)?;
+        let encrypted_key = URL_SAFE_NO_PAD.decode(encrypted_key_b64)?;
         let cek = CEK::new(key_unwrap_fn(&header, &encrypted_key)?);
 
-        let iv = Base64UrlSafeNoPadding::decode_to_vec(iv_b64, None)?;
-        let tag = Base64UrlSafeNoPadding::decode_to_vec(tag_b64, None)?;
-        let ciphertext = Base64UrlSafeNoPadding::decode_to_vec(ciphertext_b64, None)?;
+        let iv = URL_SAFE_NO_PAD.decode(iv_b64)?;
+        let tag = URL_SAFE_NO_PAD.decode(tag_b64)?;
+        let ciphertext = URL_SAFE_NO_PAD.decode(ciphertext_b64)?;
 
         // The AAD is the ASCII bytes of the base64url-encoded header
         let aad = header_b64.as_bytes();
@@ -268,7 +232,7 @@ impl JWEToken {
             JWTError::HeaderTooLarge
         );
 
-        let header_bytes = Base64UrlSafeNoPadding::decode_to_vec(header_b64, None)?;
+        let header_bytes = URL_SAFE_NO_PAD.decode(header_b64)?;
         let header: JWEHeader = serde_json::from_slice(&header_bytes)?;
 
         Ok(JWETokenMetadata { header })
@@ -301,8 +265,7 @@ fn decrypt_enforces_size_limits_before_doing_work() {
             .unwrap()
     };
 
-    let oversized_key =
-        "A".repeat(Base64UrlSafeNoPadding::encoded_len(MAX_JWE_ENCRYPTED_KEY_LENGTH).unwrap() + 1);
+    let oversized_key = "A".repeat(URL_SAFE_NO_PAD.encoded_len(MAX_JWE_ENCRYPTED_KEY_LENGTH) + 1);
     assert!(matches!(
         error_for(&[(ENCRYPTED_KEY, &oversized_key)]),
         JWTError::InvalidJWEFormat
@@ -318,7 +281,7 @@ fn decrypt_enforces_size_limits_before_doing_work() {
 
     // The ciphertext here is not even valid base64, so failing at key unwrap is what proves
     // nothing looked at it.
-    let bogus_key = Base64UrlSafeNoPadding::encode_to_string([0u8; 40]).unwrap();
+    let bogus_key = URL_SAFE_NO_PAD.encode([0u8; 40]);
     assert!(matches!(
         error_for(&[(ENCRYPTED_KEY, &bogus_key), (CIPHERTEXT, &"!".repeat(1024))]),
         JWTError::KeyUnwrapFailed

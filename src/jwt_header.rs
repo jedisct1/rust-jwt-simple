@@ -1,4 +1,4 @@
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+use base64_turbo::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 
 use crate::common::*;
@@ -92,7 +92,7 @@ impl JWTHeader {
         }
         if self.salt.is_none() {
             if let Salt::Signer(salt) = &metadata.salt {
-                self.salt = Some(Base64UrlSafeNoPadding::encode_to_string(salt).unwrap());
+                self.salt = Some(URL_SAFE_NO_PAD.encode(salt));
             }
         }
         self

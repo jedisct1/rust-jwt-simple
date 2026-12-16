@@ -3,13 +3,14 @@ use std::convert::TryInto;
 #[cfg(any(feature = "pure-rust", target_arch = "wasm32", target_arch = "wasm64"))]
 use superboring as boring;
 
+use base64_turbo::URL_SAFE_NO_PAD;
 use boring::mldsa::{Algorithm, MlDsaPrivateKey, MlDsaPublicKey};
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+use ct_codecs::{Base64UrlSafeNoPadding, Encoder}; // constant-time, for private keys
 use serde::{de::DeserializeOwned, Serialize};
+use zeroize::Zeroizing;
 
 use crate::algorithms::jwk::{
-    decode_fixed, decode_secret, encode, encode_secret, is_encoding_of, thumbprint, Jwk,
-    JwkDescriptor, JwkMembers, KeyRole, KeyType,
+    decode_fixed, decode_secret, thumbprint, Jwk, JwkDescriptor, JwkMembers, KeyRole, KeyType,
 };
 use crate::claims::*;
 use crate::common::*;
@@ -49,11 +50,8 @@ impl MLDSAPublicKey {
         algorithm: Algorithm,
     ) -> Result<(Self, Option<String>), Error> {
         let jwk = Jwk::parse(jwk, &mldsa_jwk_descriptor(alg, KeyRole::SignaturePublic))?;
-        let mut raw = vec![0u8; algorithm.public_key_bytes()];
-        ensure!(
-            decode_fixed(jwk.public(), &mut raw),
-            JWTError::InvalidPublicKey
-        );
+        let raw = decode_fixed(jwk.public(), algorithm.public_key_bytes())
+            .ok_or(JWTError::InvalidPublicKey)?;
         Ok((
             Self::from_bytes(algorithm, &raw)?,
             jwk.kid().map(Into::into),
@@ -61,7 +59,7 @@ impl MLDSAPublicKey {
     }
 
     pub(crate) fn to_jwk(&self, alg: &'static str, key_id: Option<&str>) -> String {
-        let public = encode(&self.to_bytes());
+        let public = URL_SAFE_NO_PAD.encode(self.to_bytes());
         let members = JwkMembers {
             public: Some(&public),
             ..Default::default()
@@ -73,7 +71,7 @@ impl MLDSAPublicKey {
         thumbprint(&[
             ("alg", alg),
             ("kty", "AKP"),
-            ("pub", &encode(&self.to_bytes())),
+            ("pub", &URL_SAFE_NO_PAD.encode(self.to_bytes())),
         ])
     }
 }
@@ -142,15 +140,17 @@ impl MLDSAKeyPair {
         let seed = decode_secret(jwk.private(), 32).ok_or(JWTError::InvalidKeyPair)?;
         let key_pair = Self::from_bytes(algorithm, &seed)?;
         ensure!(
-            is_encoding_of(jwk.public(), &key_pair.public_key().to_bytes()),
+            jwk.public() == URL_SAFE_NO_PAD.encode(key_pair.public_key().to_bytes()),
             JWTError::InvalidKeyPair
         );
         Ok((key_pair, jwk.kid().map(Into::into)))
     }
 
     pub(crate) fn to_jwk(&self, alg: &'static str, key_id: Option<&str>) -> String {
-        let public = encode(&self.public_key().to_bytes());
-        let private = encode_secret(self.mldsa_sk.seed_bytes());
+        let public = URL_SAFE_NO_PAD.encode(self.public_key().to_bytes());
+        let private = Zeroizing::new(
+            Base64UrlSafeNoPadding::encode_to_string(self.mldsa_sk.seed_bytes()).unwrap(),
+        );
         let members = JwkMembers {
             public: Some(&public),
             private: Some(&private),
@@ -217,10 +217,7 @@ pub trait MLDSAPublicKeyLike {
 
     fn create_key_id(&mut self) -> &str {
         self.set_key_id(
-            Base64UrlSafeNoPadding::encode_to_string(hmac_sha256::Hash::hash(
-                &self.public_key().to_bytes(),
-            ))
-            .unwrap(),
+            URL_SAFE_NO_PAD.encode(hmac_sha256::Hash::hash(&self.public_key().to_bytes())),
         );
         self.key_id().as_ref().map(|x| x.as_str()).unwrap()
     }
@@ -696,7 +693,7 @@ impl MLDSA87PublicKey {
 mod jwk_tests {
     use super::*;
     use crate::algorithms::jwk_test_vectors;
-    use crate::algorithms::test_util::{b64, error_of, json as value, unb64, with, without};
+    use crate::algorithms::test_util::{error_of, json as value, with, without};
 
     macro_rules! rfc9964_vector {
         ($vector:expr, $key_pair:ident, $public_key:ident) => {{
@@ -719,7 +716,10 @@ mod jwk_tests {
             public_key
                 .public_key()
                 .as_ref()
-                .verify(signed.as_bytes(), &unb64(signature))
+                .verify(
+                    signed.as_bytes(),
+                    &URL_SAFE_NO_PAD.decode(signature).unwrap(),
+                )
                 .unwrap();
             private_jwk
         }};
@@ -777,7 +777,8 @@ mod jwk_tests {
         let other = MLDSA44KeyPair::generate();
         let private_jwk = key_pair.to_jwk();
         let seed = key_pair.to_bytes();
-        let with_private = |private: &[u8]| with(&private_jwk, "priv", b64(private).into());
+        let with_private =
+            |private: &[u8]| with(&private_jwk, "priv", URL_SAFE_NO_PAD.encode(private).into());
         let other_public = value(&other.to_jwk())["pub"].clone();
         for (case, jwk) in [
             ("short seed", with_private(&seed[..31])),
@@ -827,7 +828,7 @@ mod jwk_tests {
         let mut public_key = public_key;
         let key_id = public_key.create_key_id().to_string();
         let raw_hash = hmac_sha256::Hash::hash(&public_key.to_bytes());
-        assert_eq!(key_id, b64(&raw_hash));
+        assert_eq!(key_id, URL_SAFE_NO_PAD.encode(raw_hash));
     }
 
     #[test]

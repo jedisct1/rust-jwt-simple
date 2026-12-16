@@ -4,7 +4,7 @@ version = "0.15.3"
 description = "JWT authentication with JSON Web Token signing and verification (JWS), encryption (JWE), and custom claims. Supports RSA, ECDSA, Ed25519, and ML-DSA."
 authors = ["Frank Denis <github@pureftpd.org>"]
 edition = "2018"
-rust-version = "1.89"
+rust-version = "1.93"
 license = "ISC"
 repository = "https://github.com/jedisct1/rust-jwt-simple"
 categories = ["wasm", "api-bindings", "web-programming", "cryptography"]
@@ -15,6 +15,7 @@ include = ["src/**/*.rs", "benches/**/*.rs", "README.md", "LICENSE", "Cargo.toml
 [dependencies]
 aes = { version = "0.9.4", optional = true }
 anyhow = "1.0.105"
+base64-turbo = "0.6.2"
 blake2b_simd = "1.0.5"
 coarsetime = "0.1.38"
 ct-codecs = "1.1.8"

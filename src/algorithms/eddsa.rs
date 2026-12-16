@@ -1,11 +1,10 @@
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+use base64_turbo::URL_SAFE_NO_PAD;
 use hmac_sha1_compact::Hash as SHA1;
 use hmac_sha256::Hash as SHA256;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::algorithms::jwk::{
-    decode_fixed, decode_secret, is_encoding_of, okp_export, okp_thumbprint, Jwk, JwkDescriptor,
-    KeyRole, KeyType,
+    decode_fixed, decode_secret, okp_export, okp_thumbprint, Jwk, JwkDescriptor, KeyRole, KeyType,
 };
 use crate::claims::*;
 use crate::common::*;
@@ -74,13 +73,13 @@ impl Edwards25519PublicKey {
     }
 
     fn thumbprint(&self, hash: impl Fn(&[u8]) -> Vec<u8>) -> String {
-        Base64UrlSafeNoPadding::encode_to_string(hash(&self.to_der())).unwrap()
+        URL_SAFE_NO_PAD.encode(hash(&self.to_der()))
     }
 
     pub(crate) fn from_jwk(jwk: &str) -> Result<(Self, Option<String>), Error> {
         let jwk = Jwk::parse(jwk, &ED25519_PUBLIC_JWK)?;
-        let mut x = [0u8; ed25519_compact::PublicKey::BYTES];
-        ensure!(decode_fixed(jwk.x(), &mut x), JWTError::InvalidPublicKey);
+        let x = decode_fixed(jwk.x(), ed25519_compact::PublicKey::BYTES)
+            .ok_or(JWTError::InvalidPublicKey)?;
         Ok((Self::from_bytes(&x)?, jwk.kid().map(Into::into)))
     }
 
@@ -179,7 +178,7 @@ impl Edwards25519KeyPair {
         seed.wipe_mut();
         let ed25519_kp = ed25519_kp.map_err(|_| JWTError::InvalidKeyPair)?;
         ensure!(
-            is_encoding_of(jwk.x(), &ed25519_kp.pk[..]),
+            jwk.x() == URL_SAFE_NO_PAD.encode(&ed25519_kp.pk[..]),
             JWTError::InvalidKeyPair
         );
         let key_pair = Edwards25519KeyPair {
@@ -267,10 +266,7 @@ pub trait EdDSAPublicKeyLike {
 
     fn create_key_id(&mut self) -> &str {
         self.set_key_id(
-            Base64UrlSafeNoPadding::encode_to_string(hmac_sha256::Hash::hash(
-                &self.public_key().to_bytes(),
-            ))
-            .unwrap(),
+            URL_SAFE_NO_PAD.encode(hmac_sha256::Hash::hash(&self.public_key().to_bytes())),
         );
         self.key_id().as_ref().map(|x| x.as_str()).unwrap()
     }
@@ -499,7 +495,7 @@ mod tests {
     use ct_codecs::{Decoder, Hex};
 
     use super::*;
-    use crate::algorithms::test_util::{b64, error_of, pem};
+    use crate::algorithms::test_util::{error_of, pem};
 
     const SPKI_PREFIX: [u8; 12] = [48, 42, 48, 5, 6, 3, 43, 101, 112, 3, 33, 0];
     const PKCS8_PREFIX: [u8; 16] = [48, 46, 2, 1, 0, 48, 5, 6, 3, 43, 101, 112, 4, 34, 4, 32];
@@ -525,7 +521,10 @@ mod tests {
         for pk in WEAK_PUBLIC_KEYS {
             let raw = Hex::decode_to_vec(pk, None).unwrap();
             let der = [&SPKI_PREFIX[..], &raw].concat();
-            let jwk = format!(r#"{{"kty":"OKP","crv":"Ed25519","x":"{}"}}"#, b64(&raw));
+            let jwk = format!(
+                r#"{{"kty":"OKP","crv":"Ed25519","x":"{}"}}"#,
+                URL_SAFE_NO_PAD.encode(&raw)
+            );
             for (format, res) in [
                 ("raw", Ed25519PublicKey::from_bytes(&raw)),
                 ("DER", Ed25519PublicKey::from_der(&der)),
@@ -605,8 +604,8 @@ mod tests {
             let raw = [seed, public_key].concat();
             let jwk = format!(
                 r#"{{"kty":"OKP","crv":"Ed25519","x":"{}","d":"{}"}}"#,
-                b64(public_key),
-                b64(seed)
+                URL_SAFE_NO_PAD.encode(public_key),
+                URL_SAFE_NO_PAD.encode(seed)
             );
             for (format, res) in [
                 ("raw", Ed25519KeyPair::from_bytes(&raw)),
@@ -636,7 +635,7 @@ mod tests {
 mod jwk_tests {
     use super::*;
     use crate::algorithms::jwk_test_vectors;
-    use crate::algorithms::test_util::{b64, error_of, json, member_bytes, unb64};
+    use crate::algorithms::test_util::{error_of, json, member_bytes};
 
     const RFC8037_PRIVATE: &str = r#"{"kty":"OKP","crv":"Ed25519",
         "d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
@@ -661,8 +660,13 @@ mod jwk_tests {
         let signing_input = "eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc";
         let signature = "hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg";
         let computed = key_pair.key_pair().as_ref().sk.sign(signing_input, None);
-        assert_eq!(b64(&computed[..]), signature);
-        verify_signature(public_key.public_key(), signing_input, &unb64(signature)).unwrap();
+        assert_eq!(URL_SAFE_NO_PAD.encode(&computed[..]), signature);
+        verify_signature(
+            public_key.public_key(),
+            signing_input,
+            &URL_SAFE_NO_PAD.decode(signature).unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -712,7 +716,7 @@ mod jwk_tests {
         let mut public_key = public_key;
         let key_id = public_key.create_key_id().to_string();
         let raw_hash = hmac_sha256::Hash::hash(&public_key.to_bytes());
-        assert_eq!(key_id, b64(&raw_hash));
+        assert_eq!(key_id, URL_SAFE_NO_PAD.encode(raw_hash));
     }
 
     #[test]
@@ -745,12 +749,17 @@ mod jwk_tests {
     fn resign_with_alg(key_pair: &Ed25519KeyPair, token: &str, alg: &str) -> String {
         let mut parts = token.split('.');
         let mut header: serde_json::Value =
-            serde_json::from_slice(&unb64(parts.next().unwrap())).unwrap();
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts.next().unwrap()).unwrap())
+                .unwrap();
         header["alg"] = alg.into();
         let claims = parts.next().unwrap();
-        let signed = format!("{}.{}", b64(header.to_string().as_bytes()), claims);
+        let signed = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string().as_bytes()),
+            claims
+        );
         let signature = key_pair.key_pair().as_ref().sk.sign(&signed, None);
-        format!("{}.{}", signed, b64(&signature[..]))
+        format!("{}.{}", signed, URL_SAFE_NO_PAD.encode(&signature[..]))
     }
 
     struct CustomVerifier {

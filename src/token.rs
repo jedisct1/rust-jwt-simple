@@ -1,4 +1,4 @@
-use ct_codecs::{Base64UrlSafeNoPadding, Decoder, Encoder};
+use base64_turbo::URL_SAFE_NO_PAD;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::claims::*;
@@ -98,7 +98,7 @@ impl TokenMetadata {
         self.jwt_header
             .salt
             .as_ref()
-            .and_then(|salt| Base64UrlSafeNoPadding::decode_to_vec(salt, None).ok())
+            .and_then(|salt| URL_SAFE_NO_PAD.decode(salt).ok())
     }
 }
 
@@ -113,17 +113,12 @@ impl Token {
     {
         let jwt_header_json = serde_json::to_string(&jwt_header)?;
         let claims_json = serde_json::to_string(&claims)?;
-        let authenticated = format!(
-            "{}.{}",
-            Base64UrlSafeNoPadding::encode_to_string(jwt_header_json)?,
-            Base64UrlSafeNoPadding::encode_to_string(claims_json)?
-        );
-        let authentication_tag_or_signature = authentication_or_signature_fn(&authenticated)?;
-        let mut token = authenticated;
+        let mut token = URL_SAFE_NO_PAD.encode(jwt_header_json);
         token.push('.');
-        token.push_str(&Base64UrlSafeNoPadding::encode_to_string(
-            authentication_tag_or_signature,
-        )?);
+        URL_SAFE_NO_PAD.encode_string(claims_json, &mut token);
+        let authentication_tag_or_signature = authentication_or_signature_fn(&token)?;
+        token.push('.');
+        URL_SAFE_NO_PAD.encode_string(authentication_tag_or_signature, &mut token);
         Ok(token)
     }
 
@@ -179,9 +174,8 @@ impl Token {
         let claims_b64 = parts.next().ok_or(JWTError::CompactEncodingError)?;
         let authentication_tag_b64 = parts.next().ok_or(JWTError::CompactEncodingError)?;
         ensure!(parts.next().is_none(), JWTError::CompactEncodingError);
-        let jwt_header: JWTHeader = serde_json::from_slice(
-            &Base64UrlSafeNoPadding::decode_to_vec(jwt_header_b64, None)?,
-        )?;
+        let jwt_header: JWTHeader =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(jwt_header_b64)?)?;
 
         // Reject unsupported critical header extensions before accepting the token.
         if let Some(ref crit) = jwt_header.critical {
@@ -232,17 +226,16 @@ impl Token {
             }
         }
         if let Some(salt) = &jwt_header.salt {
-            let salt = Base64UrlSafeNoPadding::decode_to_vec(salt, None)?;
+            let salt = URL_SAFE_NO_PAD.decode(salt)?;
             salt_check_fn(Some(&salt))?;
         } else {
             salt_check_fn(None)?;
         }
-        let authentication_tag =
-            Base64UrlSafeNoPadding::decode_to_vec(authentication_tag_b64, None)?;
+        let authentication_tag = URL_SAFE_NO_PAD.decode(authentication_tag_b64)?;
         let authenticated = &token[..jwt_header_b64.len() + 1 + claims_b64.len()];
         authentication_or_signature_fn(authenticated, &authentication_tag)?;
         let claims: JWTClaims<CustomClaims> =
-            serde_json::from_slice(&Base64UrlSafeNoPadding::decode_to_vec(claims_b64, None)?)?;
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims_b64)?)?;
         claims.validate(&options)?;
         Ok(claims)
     }
@@ -256,9 +249,8 @@ impl Token {
             jwt_header_b64.len() <= MAX_HEADER_LENGTH,
             JWTError::HeaderTooLarge
         );
-        let jwt_header: JWTHeader = serde_json::from_slice(
-            &Base64UrlSafeNoPadding::decode_to_vec(jwt_header_b64, None)?,
-        )?;
+        let jwt_header: JWTHeader =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(jwt_header_b64)?)?;
         Ok(TokenMetadata { jwt_header })
     }
 }
@@ -470,7 +462,7 @@ fn token_metadata_salt_handles_invalid_input() {
     assert!(metadata.salt().is_none());
 
     let salt_bytes = b"salty";
-    let salt_b64 = Base64UrlSafeNoPadding::encode_to_string(salt_bytes).unwrap();
+    let salt_b64 = URL_SAFE_NO_PAD.encode(salt_bytes);
     let metadata = TokenMetadata {
         jwt_header: JWTHeader {
             algorithm: "HS256".into(),
@@ -479,4 +471,26 @@ fn token_metadata_salt_handles_invalid_input() {
         },
     };
     assert_eq!(metadata.salt(), Some(salt_bytes.to_vec()));
+}
+
+#[test]
+fn only_canonical_base64url_is_accepted() {
+    use crate::prelude::*;
+
+    let key = HS256Key::from_bytes(b"0123456789abcdef0123456789abcdef");
+    let token = key
+        .authenticate(Claims::create(Duration::from_hours(1)))
+        .unwrap();
+    key.verify_token::<NoCustomClaims>(&token, None).unwrap();
+
+    let (rest, last) = token.split_at(token.len() - 1);
+    let same_tag = format!("{}{}", rest, (last.as_bytes()[0] + 1) as char); // same bytes, written differently
+    for bad_token in [
+        same_tag,
+        format!("{}=", token),
+        token.replacen('.', "=.", 1),
+    ] {
+        let result = key.verify_token::<NoCustomClaims>(&bad_token, None);
+        assert!(result.is_err(), "{}", bad_token);
+    }
 }

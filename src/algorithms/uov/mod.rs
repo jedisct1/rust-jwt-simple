@@ -4,13 +4,15 @@ mod uov_impl;
 
 use std::convert::TryInto;
 
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+use base64_turbo::URL_SAFE_NO_PAD;
+use ct_codecs::{Base64UrlSafeNoPadding, Encoder}; // constant-time, for private keys
 use serde::{de::DeserializeOwned, Serialize};
+use zeroize::Zeroizing;
 
 use self::uov_impl::{Params, PublicKey, SecretKey, UOV_IS};
 use crate::algorithms::jwk::{
-    decode_fixed, decode_secret, encode, encode_secret, thumbprint, Jwk, JwkDescriptor, JwkMembers,
-    KeyRole, KeyType, MAX_JWK_LENGTH,
+    decode_fixed, decode_secret, thumbprint, Jwk, JwkDescriptor, JwkMembers, KeyRole, KeyType,
+    MAX_JWK_LENGTH,
 };
 use crate::claims::*;
 use crate::common::*;
@@ -21,7 +23,7 @@ use crate::token::*;
 const SEED_LEN: usize = 32;
 
 fn uov_jwk_descriptor(alg: &'static str, params: &'static Params, role: KeyRole) -> JwkDescriptor {
-    let public_len = Base64UrlSafeNoPadding::encoded_len(params.public_key_len()).unwrap();
+    let public_len = URL_SAFE_NO_PAD.encoded_len(params.public_key_len());
     JwkDescriptor {
         max_length: MAX_JWK_LENGTH + public_len,
         ..JwkDescriptor::new(KeyType::Akp, None, alg, role)
@@ -70,16 +72,13 @@ impl UOVPublicKey {
             jwk,
             &uov_jwk_descriptor(alg, params, KeyRole::SignaturePublic),
         )?;
-        let mut raw = vec![0u8; params.public_key_len()];
-        ensure!(
-            decode_fixed(jwk.public(), &mut raw),
-            JWTError::InvalidPublicKey
-        );
+        let raw = decode_fixed(jwk.public(), params.public_key_len())
+            .ok_or(JWTError::InvalidPublicKey)?;
         Ok((Self::from_bytes(params, &raw)?, jwk.kid().map(Into::into)))
     }
 
     pub(crate) fn to_jwk(&self, alg: &'static str, key_id: Option<&str>) -> String {
-        let public = encode(self.as_bytes());
+        let public = URL_SAFE_NO_PAD.encode(self.as_bytes());
         let members = JwkMembers {
             public: Some(&public),
             ..Default::default()
@@ -91,7 +90,7 @@ impl UOVPublicKey {
         thumbprint(&[
             ("alg", alg),
             ("kty", "AKP"),
-            ("pub", &encode(self.as_bytes())),
+            ("pub", &URL_SAFE_NO_PAD.encode(self.as_bytes())),
         ])
     }
 }
@@ -154,11 +153,8 @@ impl UOVKeyPair {
             &uov_jwk_descriptor(alg, params, KeyRole::SignaturePrivate),
         )?;
         // Key generation is slow, so `pub` is checked first.
-        let mut public = vec![0u8; params.public_key_len()];
-        ensure!(
-            decode_fixed(jwk.public(), &mut public),
-            JWTError::InvalidKeyPair
-        );
+        let public =
+            decode_fixed(jwk.public(), params.public_key_len()).ok_or(JWTError::InvalidKeyPair)?;
         let seed = decode_secret(jwk.private(), SEED_LEN).ok_or(JWTError::InvalidKeyPair)?;
         let key_pair = Self::from_bytes(params, &seed)?;
         ensure!(key_pair.pk.as_bytes() == public, JWTError::InvalidKeyPair);
@@ -166,8 +162,9 @@ impl UOVKeyPair {
     }
 
     pub(crate) fn to_jwk(&self, alg: &'static str, key_id: Option<&str>) -> String {
-        let public = encode(self.pk.as_bytes());
-        let private = encode_secret(self.seed());
+        let public = URL_SAFE_NO_PAD.encode(self.pk.as_bytes());
+        let private =
+            Zeroizing::new(Base64UrlSafeNoPadding::encode_to_string(self.seed()).unwrap());
         let members = JwkMembers {
             public: Some(&public),
             private: Some(&private),
@@ -230,10 +227,7 @@ pub trait UOVPublicKeyLike {
 
     fn create_key_id(&mut self) -> &str {
         self.set_key_id(
-            Base64UrlSafeNoPadding::encode_to_string(hmac_sha256::Hash::hash(
-                self.public_key().as_bytes(),
-            ))
-            .unwrap(),
+            URL_SAFE_NO_PAD.encode(hmac_sha256::Hash::hash(self.public_key().as_bytes())),
         );
         self.key_id().as_ref().map(|x| x.as_str()).unwrap()
     }
@@ -397,7 +391,7 @@ mod tests {
     use ct_codecs::{Decoder, Hex};
 
     use crate::algorithms::jwk_test_vectors;
-    use crate::algorithms::test_util::{b64, error_of, json as value, member_bytes, with};
+    use crate::algorithms::test_util::{error_of, json as value, member_bytes, with};
     use crate::algorithms::MLDSA44KeyPair;
 
     #[test]
@@ -492,7 +486,7 @@ mod tests {
         let key_pair = UOVIsKeyPair::generate();
         let private_jwk = key_pair.to_jwk();
         let pk = key_pair.public_key().to_bytes();
-        let short_pub = b64(&pk[1..]);
+        let short_pub = URL_SAFE_NO_PAD.encode(&pk[1..]);
         let public_jwk = with(
             &key_pair.public_key().to_jwk(),
             "pub",
@@ -508,9 +502,17 @@ mod tests {
         // ML-DSA keys are also stored as a 32-byte seed.
         let mldsa_jwk = MLDSA44KeyPair::generate().to_jwk();
         for jwk in [
-            with(&private_jwk, "priv", b64(&key_pair.to_bytes()[1..]).into()),
+            with(
+                &private_jwk,
+                "priv",
+                URL_SAFE_NO_PAD.encode(&key_pair.to_bytes()[1..]).into(),
+            ),
             with(&private_jwk, "pub", short_pub.into()),
-            with(&private_jwk, "pub", b64(&other_pk).into()),
+            with(
+                &private_jwk,
+                "pub",
+                URL_SAFE_NO_PAD.encode(&other_pk).into(),
+            ),
             with(&mldsa_jwk, "alg", "UOV-Is".into()),
         ] {
             assert!(matches!(
@@ -557,7 +559,7 @@ mod tests {
         let key_id = public_key.create_key_id().to_string();
         assert_eq!(
             key_id,
-            b64(&hmac_sha256::Hash::hash(&public_key.to_bytes()))
+            URL_SAFE_NO_PAD.encode(hmac_sha256::Hash::hash(&public_key.to_bytes()))
         );
     }
 }

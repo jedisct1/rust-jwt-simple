@@ -3,6 +3,7 @@
 //! Implements ECDH-ES+A256KW and ECDH-ES+A128KW with X25519 keys, using the
 //! same key derivation and key wrapping as the P-256 variants.
 
+use base64_turbo::URL_SAFE_NO_PAD;
 use ed25519_compact::x25519;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
@@ -10,8 +11,7 @@ use serde_json::json;
 use crate::algorithms::jwe::aes_kw::{A128KWKey, A256KWKey};
 use crate::algorithms::jwe::kdf::derive_kek;
 use crate::algorithms::jwk::{
-    decode_fixed, decode_secret, encode, is_encoding_of, okp_export, okp_thumbprint, Jwk,
-    JwkDescriptor, KeyRole, KeyType,
+    decode_fixed, decode_secret, okp_export, okp_thumbprint, Jwk, JwkDescriptor, KeyRole, KeyType,
 };
 use crate::claims::*;
 use crate::error::*;
@@ -72,9 +72,9 @@ fn checked_public_key(raw: &[u8]) -> Option<x25519::PublicKey> {
 }
 
 fn checked_jwk_public_key(jwk: &Jwk<'_>, error: JWTError) -> Result<x25519::PublicKey, Error> {
-    let mut x = [0u8; x25519::PublicKey::BYTES];
-    ensure!(decode_fixed(jwk.x(), &mut x), error);
-    checked_public_key(&x).ok_or_else(|| error.into())
+    decode_fixed(jwk.x(), x25519::PublicKey::BYTES)
+        .and_then(|x| checked_public_key(&x))
+        .ok_or_else(|| error.into())
 }
 
 #[derive(Debug, Clone)]
@@ -154,7 +154,7 @@ impl X25519PublicKey {
         header.ephemeral_public_key = Some(json!({
             "kty": "OKP",
             "crv": "X25519",
-            "x": encode(&ephemeral.pk[..]),
+            "x": URL_SAFE_NO_PAD.encode(&ephemeral.pk[..]),
         }));
         if let Some(key_id) = key_id {
             header.key_id = Some(key_id.clone());
@@ -208,7 +208,7 @@ impl X25519SecretKey {
         let d = decode_secret(jwk.d(), x25519::SecretKey::BYTES).ok_or(JWTError::InvalidKeyPair)?;
         let sk = Self::from_bytes(&d)?;
         ensure!(
-            is_encoding_of(jwk.x(), &sk.pk[..]),
+            jwk.x() == URL_SAFE_NO_PAD.encode(&sk.pk[..]),
             JWTError::InvalidKeyPair
         );
         Ok((sk, jwk.kid().map(Into::into)))
@@ -755,7 +755,7 @@ mod tests {
 
     use super::*;
     use crate::algorithms::jwk_test_vectors;
-    use crate::algorithms::test_util::{b64, error_of, pem, with_epk, with_header_change};
+    use crate::algorithms::test_util::{error_of, pem, with_epk, with_header_change};
     use crate::claims::NoCustomClaims;
 
     const BOB_SK: &str = "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb";
@@ -876,7 +876,10 @@ mod tests {
 
         for raw in &rejected {
             let der = [&SPKI_PREFIX[..], raw].concat();
-            let jwk = format!(r#"{{"kty":"OKP","crv":"X25519","x":"{}"}}"#, b64(raw));
+            let jwk = format!(
+                r#"{{"kty":"OKP","crv":"X25519","x":"{}"}}"#,
+                URL_SAFE_NO_PAD.encode(raw)
+            );
             for res in [
                 X25519EcdhEsA256KWEncryptionKey::from_bytes(raw),
                 X25519EcdhEsA256KWEncryptionKey::from_der(&der),
@@ -917,7 +920,12 @@ mod tests {
             .chain(NOT_REDUCED.iter())
             .map(|u| hex(u))
             .chain(std::iter::once(high_bit))
-            .map(|raw| format!(r#"{{"kty":"OKP","crv":"X25519","x":"{}"}}"#, b64(&raw)))
+            .map(|raw| {
+                format!(
+                    r#"{{"kty":"OKP","crv":"X25519","x":"{}"}}"#,
+                    URL_SAFE_NO_PAD.encode(&raw)
+                )
+            })
             .collect();
         rejected.extend([
             format!(
@@ -1085,8 +1093,8 @@ mod tests {
         for (name, value) in [
             ("x", other["x"].clone()),
             ("d", other["d"].clone()),
-            ("x", b64(&high_bit).into()),
-            ("d", b64(&hex(BOB_SK)[..31]).into()),
+            ("x", URL_SAFE_NO_PAD.encode(&high_bit).into()),
+            ("d", URL_SAFE_NO_PAD.encode(&hex(BOB_SK)[..31]).into()),
             ("x", serde_json::Value::Null),
         ] {
             let mut tampered: serde_json::Value = serde_json::from_str(&jwk).unwrap();

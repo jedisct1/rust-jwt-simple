@@ -885,9 +885,7 @@ a3t0cyDKinOY7JGIwh8DWAa4pfEzgg56yLcilYSSohXeaQV0nR8+rm9J8GUYXjPK
         let token = key_pair.sign(claims).unwrap();
         let pk = RS256PublicKey::from_pem(RSA_PK_PEM).unwrap();
         let _claims = pk.verify_token::<NoCustomClaims>(&token, None).unwrap();
-        let components = pk.to_components();
-        let hex_e = Base64::encode_to_string(components.e).unwrap();
-        let _e = Base64::decode_to_vec(hex_e, None).unwrap();
+        assert_eq!(pk.to_components().e, [1, 0, 1]);
     }
 
     #[test]
@@ -1495,28 +1493,19 @@ MCowBQYDK2VwAyEAyrRjJfTnhMcW5igzYvPirFW5eUgMdKeClGzQhd4qw+Y=
     #[cfg(feature = "jwe")]
     #[test]
     fn jwe_critical_header_rejected() {
-        use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+        use crate::algorithms::test_util::{error_of, with_header_change};
 
         let key = A256KWKey::generate();
-        let claims = Claims::create(Duration::from_secs(86400));
-        let token = key.encrypt(claims).unwrap();
-
-        let parts: Vec<&str> = token.split('.').collect();
-        let header_bytes =
-            ct_codecs::Base64UrlSafeNoPadding::decode_to_vec(parts[0], None).unwrap();
-        let mut header: serde_json::Value = serde_json::from_slice(&header_bytes).unwrap();
-        header["crit"] = serde_json::json!(["unknown-extension"]);
-        let modified_header = serde_json::to_string(&header).unwrap();
-        let modified_header_b64 =
-            Base64UrlSafeNoPadding::encode_to_string(&modified_header).unwrap();
-
-        let modified_token = format!(
-            "{}.{}.{}.{}.{}",
-            modified_header_b64, parts[1], parts[2], parts[3], parts[4]
-        );
-
-        let result: Result<JWTClaims<NoCustomClaims>, _> = key.decrypt_token(&modified_token, None);
-        assert!(result.is_err());
+        let token = key
+            .encrypt(Claims::create(Duration::from_secs(86400)))
+            .unwrap();
+        let token = with_header_change(&token, |header| {
+            header["crit"] = serde_json::json!(["unknown-extension"]);
+        });
+        assert!(matches!(
+            error_of(key.decrypt_token::<NoCustomClaims>(&token, None)),
+            crate::JWTError::UnknownCriticalExtension
+        ));
     }
 
     #[cfg(feature = "jwe")]

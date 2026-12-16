@@ -6,7 +6,8 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use ct_codecs::{Base64UrlSafeNoPadding, Decoder, Encoder};
+use base64_turbo::URL_SAFE_NO_PAD;
+use ct_codecs::{Base64UrlSafeNoPadding, Decoder, Encoder}; // constant-time, for private keys
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -447,43 +448,24 @@ impl<'a> Jwk<'a> {
     }
 }
 
-/// Decodes a fixed-size value, accepting only its canonical unpadded base64url encoding.
-pub(crate) fn decode_fixed(b64: &str, out: &mut [u8]) -> bool {
-    match Base64UrlSafeNoPadding::encoded_len(out.len()) {
-        Ok(len) if len == b64.len() => {}
-        _ => return false,
-    }
-    let expected = out.len();
-    matches!(
-        Base64UrlSafeNoPadding::decode(out, b64, None),
-        Ok(decoded) if decoded.len() == expected
-    )
+pub(crate) fn decode_fixed(b64: &str, size: usize) -> Option<Vec<u8>> {
+    let bin = URL_SAFE_NO_PAD.decode(b64).ok()?; // not constant-time, so only for public values
+    (bin.len() == size).then_some(bin)
 }
 
 /// Builds an uncompressed EC point, checking each coordinate's size separately.
 pub(crate) fn ec_point(jwk: &Jwk<'_>, size: usize) -> Option<Vec<u8>> {
-    let mut point = vec![0u8; 1 + 2 * size];
-    point[0] = 0x04;
-    let (x, y) = point[1..].split_at_mut(size);
-    if decode_fixed(jwk.x(), x) && decode_fixed(jwk.y(), y) {
-        Some(point)
-    } else {
-        None
-    }
+    let x = decode_fixed(jwk.x(), size)?;
+    let y = decode_fixed(jwk.y(), size)?;
+    Some([&[0x04], &x[..], &y[..]].concat())
 }
 
 pub(crate) fn decode_secret(b64: &str, size: usize) -> Option<Zeroizing<Vec<u8>>> {
     let mut secret = Zeroizing::new(vec![0u8; size]);
-    if decode_fixed(b64, &mut secret) {
-        Some(secret)
-    } else {
-        None
-    }
-}
-
-/// Comparing the encodings also rejects alternate spellings of the same value.
-pub(crate) fn is_encoding_of(b64: &str, derived: &[u8]) -> bool {
-    b64 == encode(derived)
+    let len = Base64UrlSafeNoPadding::decode(&mut secret, b64, None)
+        .ok()?
+        .len();
+    (len == size).then_some(secret)
 }
 
 pub(crate) fn ec_point_matches(jwk: &Jwk<'_>, point: &[u8]) -> bool {
@@ -491,9 +473,12 @@ pub(crate) fn ec_point_matches(jwk: &Jwk<'_>, point: &[u8]) -> bool {
     jwk.x() == x && jwk.y() == y
 }
 
-fn ec_coordinates(point: &[u8]) -> (String, String) {
+pub(crate) fn ec_coordinates(point: &[u8]) -> (String, String) {
     let size = (point.len() - 1) / 2;
-    (encode(&point[1..1 + size]), encode(&point[1 + size..]))
+    (
+        URL_SAFE_NO_PAD.encode(&point[1..1 + size]),
+        URL_SAFE_NO_PAD.encode(&point[1 + size..]),
+    )
 }
 
 /// `point` must be an uncompressed EC point.
@@ -504,7 +489,7 @@ pub(crate) fn ec_export(
     kid: Option<&str>,
 ) -> String {
     let (x, y) = ec_coordinates(point);
-    let d = d.map(encode_secret);
+    let d = d.map(|d| Zeroizing::new(Base64UrlSafeNoPadding::encode_to_string(d).unwrap()));
     let members = JwkMembers {
         x: Some(&x),
         y: Some(&y),
@@ -520,8 +505,8 @@ pub(crate) fn okp_export(
     d: Option<&[u8]>,
     kid: Option<&str>,
 ) -> String {
-    let x = encode(x);
-    let d = d.map(encode_secret);
+    let x = URL_SAFE_NO_PAD.encode(x);
+    let d = d.map(|d| Zeroizing::new(Base64UrlSafeNoPadding::encode_to_string(d).unwrap()));
     let members = JwkMembers {
         x: Some(&x),
         d: d.as_deref().map(String::as_str),
@@ -531,7 +516,11 @@ pub(crate) fn okp_export(
 }
 
 pub(crate) fn okp_thumbprint(crv: &str, x: &[u8]) -> String {
-    thumbprint(&[("crv", crv), ("kty", "OKP"), ("x", &encode(x))])
+    thumbprint(&[
+        ("crv", crv),
+        ("kty", "OKP"),
+        ("x", &URL_SAFE_NO_PAD.encode(x)),
+    ])
 }
 
 pub(crate) fn ec_thumbprint(crv: &str, point: &[u8]) -> String {
@@ -542,59 +531,42 @@ pub(crate) fn ec_thumbprint(crv: &str, point: &[u8]) -> String {
 /// Largest RSA modulus or private value accepted from a JWK, in bytes (4096 bits).
 const MAX_RSA_INTEGER_BYTES: usize = 512;
 
-fn decode_bounded(b64: &str, max_len: usize) -> Result<Zeroizing<Vec<u8>>, DecodeError> {
-    let max_encoded_len =
-        Base64UrlSafeNoPadding::encoded_len(max_len).map_err(|_| DecodeError::Invalid)?;
-    if b64.len() > max_encoded_len {
-        return Err(DecodeError::TooLong);
-    }
-    let mut buf = Zeroizing::new(vec![0u8; max_len]);
-    let len = Base64UrlSafeNoPadding::decode(&mut buf, b64, None)
-        .map_err(|_| DecodeError::Invalid)?
-        .len();
-    buf.truncate(len);
-    Ok(buf)
-}
-
-enum DecodeError {
-    Invalid,
-    TooLong,
-}
-
 /// Accepts the leading sign byte added by Java's BigInteger, used by PayPal and Yahoo.
 /// All other leading zeros are rejected.
 pub(crate) fn rsa_modulus(b64: &str, descriptor: &JwkDescriptor) -> Result<Vec<u8>, Error> {
-    let n = decode_bounded(b64, MAX_RSA_INTEGER_BYTES + 1).map_err(|e| match e {
-        DecodeError::TooLong => JWTError::UnsupportedRSAModulus,
-        DecodeError::Invalid => descriptor.error(),
-    })?;
-    let n = match n.as_slice() {
-        [0, top, ..] if top & 0x80 != 0 => &n[1..],
-        n => n,
-    };
+    ensure!(
+        b64.len() <= URL_SAFE_NO_PAD.encoded_len(MAX_RSA_INTEGER_BYTES + 1),
+        JWTError::UnsupportedRSAModulus
+    );
+    let mut n = URL_SAFE_NO_PAD
+        .decode(b64)
+        .map_err(|_| descriptor.error())?;
+    if matches!(n[..], [0, top, ..] if top & 0x80 != 0) {
+        n.remove(0);
+    }
     ensure!(n.first().is_some_and(|&top| top != 0), descriptor.error());
-    Ok(n.to_vec())
+    Ok(n)
 }
 
 pub(crate) fn rsa_private_integer(
     b64: &str,
     descriptor: &JwkDescriptor,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let x = decode_bounded(b64, MAX_RSA_INTEGER_BYTES).map_err(|_| descriptor.error())?;
+    let mut x = Zeroizing::new(vec![0u8; MAX_RSA_INTEGER_BYTES]);
+    let len = Base64UrlSafeNoPadding::decode(&mut x, b64, None)
+        .map_err(|_| descriptor.error())?
+        .len();
+    x.truncate(len);
     ensure!(x.first().is_some_and(|&top| top != 0), descriptor.error());
     Ok(x)
 }
 
 pub(crate) fn rsa_thumbprint(n: &[u8], e: &[u8]) -> String {
-    thumbprint(&[("e", &encode(e)), ("kty", "RSA"), ("n", &encode(n))])
-}
-
-pub(crate) fn encode(bin: &[u8]) -> String {
-    Base64UrlSafeNoPadding::encode_to_string(bin).unwrap()
-}
-
-pub(crate) fn encode_secret(bin: &[u8]) -> Zeroizing<String> {
-    Zeroizing::new(encode(bin))
+    thumbprint(&[
+        ("e", &URL_SAFE_NO_PAD.encode(e)),
+        ("kty", "RSA"),
+        ("n", &URL_SAFE_NO_PAD.encode(n)),
+    ])
 }
 
 #[derive(Default, Serialize)]
@@ -650,7 +622,7 @@ pub(crate) fn thumbprint(members: &[(&str, &str)]) -> String {
         canonical.push('"');
     }
     canonical.push('}');
-    encode(&hmac_sha256::Hash::hash(canonical.as_bytes()))
+    URL_SAFE_NO_PAD.encode(hmac_sha256::Hash::hash(canonical.as_bytes()))
 }
 
 #[cfg(test)]
@@ -818,21 +790,26 @@ mod tests {
 
     #[test]
     fn material_must_be_canonical_base64url() {
-        assert!(X.ends_with('o'));
-        for bad_x in [
-            format!("{}=", X),
-            X.replace('_', "/"),
-            X[..42].to_string(),
-            format!("{}A", X),
-            // The same bytes as X, with a nonzero trailing bit.
-            format!("{}p", &X[..42]),
-            format!("{} {}", &X[..20], &X[20..]),
-            // X itself, with its last character escaped.
-            format!("{}\\u006f", &X[..42]),
-            String::new(),
-        ] {
-            let jwk = format!(r#"{{"kty":"OKP","crv":"Ed25519","x":"{}"}}"#, bad_x);
+        let bad_values = |value: &str| {
+            let (rest, last) = (&value[..42], value.as_bytes()[42]);
+            [
+                String::new(),
+                rest.to_string(),
+                format!("{}=", value),
+                format!("{}A", value),
+                format!("{} {}", &value[..20], &value[20..]),
+                value.replace('_', "/"),
+                format!("{}{}", rest, (last + 1) as char), // same bytes, written differently
+                format!("{}\\u{:04x}", rest, last),        // same text, but escaped
+            ]
+        };
+        for x in bad_values(X) {
+            let jwk = public_jwk("").replace(X, &x);
             assert!(public_rejected(&jwk), "{}", jwk);
+        }
+        for d in bad_values(D) {
+            let jwk = private_jwk("").replace(D, &d);
+            assert!(private_rejected(&jwk), "{}", jwk);
         }
     }
 

@@ -1,6 +1,6 @@
 use std::convert::{TryFrom, TryInto};
 
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+use base64_turbo::URL_SAFE_NO_PAD;
 use k256::ecdsa::{self, signature::DigestVerifier as _, signature::RandomizedDigestSigner as _};
 use k256::elliptic_curve::Generate as _;
 use k256::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
@@ -268,10 +268,7 @@ pub trait ECDSAP256kPublicKeyLike {
 
     fn create_key_id(&mut self) -> &str {
         self.set_key_id(
-            Base64UrlSafeNoPadding::encode_to_string(hmac_sha256::Hash::hash(
-                &self.public_key().to_bytes(),
-            ))
-            .unwrap(),
+            URL_SAFE_NO_PAD.encode(hmac_sha256::Hash::hash(&self.public_key().to_bytes())),
         );
         self.key_id().as_ref().map(|x| x.as_str()).unwrap()
     }

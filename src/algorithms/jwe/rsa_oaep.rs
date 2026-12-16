@@ -288,10 +288,12 @@ impl RsaOaepDecryptionKey {
 
 #[cfg(test)]
 mod tests {
+    use base64_turbo::URL_SAFE_NO_PAD;
+
     use super::*;
     use crate::algorithms::jwe::ContentEncryption;
     use crate::algorithms::rsa_test_keys::{der_from_pem, key_2048, KEYS};
-    use crate::algorithms::test_util::{error_of, unb64};
+    use crate::algorithms::test_util::error_of;
     use crate::claims::NoCustomClaims;
 
     #[test]
@@ -472,7 +474,9 @@ mod tests {
             |a: &[u8], b: Vec<u8>| -> Vec<u8> { a.iter().zip(b).map(|(x, y)| x ^ y).collect() };
 
         let key = Rsa::private_key_from_pem(private_pem.as_bytes()).unwrap();
-        let encrypted_key = unb64(token.split('.').nth(1).unwrap());
+        let encrypted_key = URL_SAFE_NO_PAD
+            .decode(token.split('.').nth(1).unwrap())
+            .unwrap();
         let mut em = vec![0u8; key.size() as usize];
         let em_len = key
             .private_decrypt(&encrypted_key, &mut em, Padding::NONE)

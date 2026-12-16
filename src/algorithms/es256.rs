@@ -1,6 +1,6 @@
 use std::convert::{TryFrom, TryInto};
 
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+use base64_turbo::URL_SAFE_NO_PAD;
 use p256::ecdsa::{self, signature::DigestVerifier as _, signature::RandomizedDigestSigner as _};
 use p256::elliptic_curve::Generate as _;
 use p256::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
@@ -279,10 +279,7 @@ pub trait ECDSAP256PublicKeyLike {
 
     fn create_key_id(&mut self) -> &str {
         self.set_key_id(
-            Base64UrlSafeNoPadding::encode_to_string(hmac_sha256::Hash::hash(
-                &self.public_key().to_bytes(),
-            ))
-            .unwrap(),
+            URL_SAFE_NO_PAD.encode(hmac_sha256::Hash::hash(&self.public_key().to_bytes())),
         );
         self.key_id().as_ref().map(|x| x.as_str()).unwrap()
     }
@@ -480,8 +477,10 @@ impl ES256PublicKey {
 
 #[cfg(test)]
 mod jwk_tests {
+    use base64_turbo::URL_SAFE_NO_PAD;
+
     use crate::algorithms::jwk_test_vectors;
-    use crate::algorithms::test_util::{b64, error_of, json, member_bytes, unb64, with, without};
+    use crate::algorithms::test_util::{error_of, json, member_bytes, with, without};
     use crate::prelude::*;
     use crate::JWTError;
 
@@ -574,7 +573,7 @@ mod jwk_tests {
         ES256PublicKey::from_jwk(&public_jwk).unwrap();
         ES256KeyPair::from_jwk(&key_pair.to_jwk()).unwrap();
 
-        let short = with(&public_jwk, "x", b64(&x[1..]).into());
+        let short = with(&public_jwk, "x", URL_SAFE_NO_PAD.encode(&x[1..]).into());
         assert!(matches!(
             error_of(ES256PublicKey::from_jwk(&short)),
             JWTError::InvalidPublicKey
@@ -586,8 +585,12 @@ mod jwk_tests {
         let xy = [&x[..], &y[..]].concat();
         // A valid point must still have two full-length coordinates.
         for split in [31, 33] {
-            let jwk = with(&public_jwk, "x", b64(&xy[..split]).into());
-            let jwk = with(&jwk, "y", b64(&xy[split..]).into());
+            let jwk = with(
+                &public_jwk,
+                "x",
+                URL_SAFE_NO_PAD.encode(&xy[..split]).into(),
+            );
+            let jwk = with(&jwk, "y", URL_SAFE_NO_PAD.encode(&xy[split..]).into());
             assert!(
                 matches!(
                     error_of(ES256PublicKey::from_jwk(&jwk)),
@@ -599,7 +602,7 @@ mod jwk_tests {
         }
         let mut off_curve = y.clone();
         off_curve[31] ^= 1;
-        let jwk = with(&public_jwk, "y", b64(&off_curve).into());
+        let jwk = with(&public_jwk, "y", URL_SAFE_NO_PAD.encode(&off_curve).into());
         assert!(ES256PublicKey::from_jwk(&jwk).is_err());
         assert!(ES256PublicKey::from_jwk(&without(&public_jwk, &["y"])).is_err());
     }
@@ -607,13 +610,16 @@ mod jwk_tests {
     #[test]
     fn private_scalar_must_be_valid_and_match() {
         let order = "_____wAAAAD__________7zm-q2nF56E87nKwvxjJVE";
-        assert_eq!(unb64(order).len(), 32);
+        assert_eq!(URL_SAFE_NO_PAD.decode(order).unwrap().len(), 32);
         let other = json(&ES256KeyPair::generate().to_jwk());
         for (case, d) in [
-            ("zero", b64(&[0u8; 32])),
+            ("zero", URL_SAFE_NO_PAD.encode([0u8; 32])),
             ("group order", order.to_string()),
             ("other key", other["d"].as_str().unwrap().to_string()),
-            ("short", b64(&member_bytes(P256, "d")[1..])),
+            (
+                "short",
+                URL_SAFE_NO_PAD.encode(&member_bytes(P256, "d")[1..]),
+            ),
         ] {
             let jwk = with(P256, "d", d.into());
             assert!(

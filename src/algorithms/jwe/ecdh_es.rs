@@ -3,7 +3,6 @@
 //! Implements ECDH-ES+A256KW and ECDH-ES+A128KW (Elliptic Curve Diffie-Hellman
 //! Ephemeral Static key agreement with AES Key Wrap).
 
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
 use p256::ecdh::EphemeralSecret;
 use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
 use p256::elliptic_curve::Generate as _;
@@ -17,8 +16,8 @@ use zeroize::Zeroizing;
 use crate::algorithms::jwe::aes_kw::{A128KWKey, A256KWKey};
 use crate::algorithms::jwe::kdf::derive_kek;
 use crate::algorithms::jwk::{
-    decode_secret, ec_export, ec_point, ec_point_matches, ec_thumbprint, Jwk, JwkDescriptor,
-    KeyRole, KeyType,
+    decode_secret, ec_coordinates, ec_export, ec_point, ec_point_matches, ec_thumbprint, Jwk,
+    JwkDescriptor, KeyRole, KeyType,
 };
 use crate::claims::*;
 use crate::error::*;
@@ -66,6 +65,16 @@ fn secret_key_from_jwk(
         JWTError::InvalidKeyPair
     );
     Ok((sk, jwk.kid().map(Into::into)))
+}
+
+fn build_epk_jwk(ephemeral_pk: &PublicKey) -> serde_json::Value {
+    let (x, y) = ec_coordinates(ephemeral_pk.to_sec1_point(false).as_bytes());
+    json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "x": x,
+        "y": y
+    })
 }
 
 fn secret_key_to_jwk(sk: &SecretKey, descriptor: &JwkDescriptor, key_id: Option<&str>) -> String {
@@ -180,18 +189,6 @@ impl EcdhEsA256KWEncryptionKey {
         self.key_id.as_deref()
     }
 
-    fn build_epk_jwk(&self, ephemeral_pk: &PublicKey) -> serde_json::Value {
-        let point = ephemeral_pk.to_sec1_point(false);
-        let x = Base64UrlSafeNoPadding::encode_to_string(point.x().unwrap()).unwrap();
-        let y = Base64UrlSafeNoPadding::encode_to_string(point.y().unwrap()).unwrap();
-        json!({
-            "kty": "EC",
-            "crv": "P-256",
-            "x": x,
-            "y": y
-        })
-    }
-
     /// Encrypt claims into a JWE token.
     pub fn encrypt<CustomClaims: Serialize>(
         &self,
@@ -214,7 +211,7 @@ impl EcdhEsA256KWEncryptionKey {
         let shared_secret = ephemeral_secret.diffie_hellman(&self.pk);
 
         let mut header = JWEHeader::new(Self::ALG_NAME, content_encryption.alg_name());
-        header.ephemeral_public_key = Some(self.build_epk_jwk(&ephemeral_pk));
+        header.ephemeral_public_key = Some(build_epk_jwk(&ephemeral_pk));
 
         let kek = derive_kek(
             shared_secret.raw_secret_bytes(),
@@ -499,18 +496,6 @@ impl EcdhEsA128KWEncryptionKey {
         self.key_id.as_deref()
     }
 
-    fn build_epk_jwk(&self, ephemeral_pk: &PublicKey) -> serde_json::Value {
-        let point = ephemeral_pk.to_sec1_point(false);
-        let x = Base64UrlSafeNoPadding::encode_to_string(point.x().unwrap()).unwrap();
-        let y = Base64UrlSafeNoPadding::encode_to_string(point.y().unwrap()).unwrap();
-        json!({
-            "kty": "EC",
-            "crv": "P-256",
-            "x": x,
-            "y": y
-        })
-    }
-
     /// Encrypt claims into a JWE token.
     pub fn encrypt<CustomClaims: Serialize>(
         &self,
@@ -533,7 +518,7 @@ impl EcdhEsA128KWEncryptionKey {
         let shared_secret = ephemeral_secret.diffie_hellman(&self.pk);
 
         let mut header = JWEHeader::new(Self::ALG_NAME, content_encryption.alg_name());
-        header.ephemeral_public_key = Some(self.build_epk_jwk(&ephemeral_pk));
+        header.ephemeral_public_key = Some(build_epk_jwk(&ephemeral_pk));
 
         let kek = derive_kek(
             shared_secret.raw_secret_bytes(),
@@ -726,7 +711,7 @@ impl EcdhEsA128KWDecryptionKey {
 
 #[cfg(test)]
 mod tests {
-    use ct_codecs::Decoder;
+    use base64_turbo::URL_SAFE_NO_PAD;
 
     use super::*;
     use crate::algorithms::test_util::{error_of, with_epk, with_header_change};
@@ -750,10 +735,6 @@ mod tests {
         "mafQlLg4qT851x9-xisHDaEYzsUEq0c2nvvAC0eQ.5g1OCq4lDKcKgzpJ.9TOueJRKmz895p04jOiilbqjOCejGWlLgY1yL",
         "BXSdp9v66iGPXAIrcmFwzw.1DBxGPgd1pQjlpSVISKlhw"
     );
-
-    fn recipient_d() -> Vec<u8> {
-        Base64UrlSafeNoPadding::decode_to_vec(RECIPIENT_D, None).unwrap()
-    }
 
     fn jwe_error(result: Result<JWTClaims<NoCustomClaims>, Error>) -> JWTError {
         error_of(result)
@@ -808,8 +789,9 @@ mod tests {
 
     #[test]
     fn decrypts_independent_fixtures_and_checks_their_party_info() {
-        let a128kw = EcdhEsA128KWDecryptionKey::from_bytes(&recipient_d()).unwrap();
-        let a256kw = EcdhEsA256KWDecryptionKey::from_bytes(&recipient_d()).unwrap();
+        let d = URL_SAFE_NO_PAD.decode(RECIPIENT_D).unwrap();
+        let a128kw = EcdhEsA128KWDecryptionKey::from_bytes(&d).unwrap();
+        let a256kw = EcdhEsA256KWDecryptionKey::from_bytes(&d).unwrap();
         check_party_info("ECDH-ES+A128KW", JWCRYPTO_A128KW, |token| {
             a128kw.decrypt_token(token, None)
         });
@@ -833,11 +815,10 @@ mod tests {
         let x = epk["x"].as_str().unwrap();
         let y = epk["y"].as_str().unwrap();
         let xy = [
-            Base64UrlSafeNoPadding::decode_to_vec(x, None).unwrap(),
-            Base64UrlSafeNoPadding::decode_to_vec(y, None).unwrap(),
+            URL_SAFE_NO_PAD.decode(x).unwrap(),
+            URL_SAFE_NO_PAD.decode(y).unwrap(),
         ]
         .concat();
-        let b64 = |bin: &[u8]| Base64UrlSafeNoPadding::encode_to_string(bin).unwrap();
         let other = EcdhEsA256KWDecryptionKey::generate().to_jwk();
         let other: serde_json::Value = serde_json::from_str(&other).unwrap();
 
@@ -845,13 +826,13 @@ mod tests {
             // Valid point bytes, split at the wrong place.
             format!(
                 r#"{{"kty":"EC","crv":"P-256","x":"{}","y":"{}"}}"#,
-                b64(&xy[..31]),
-                b64(&xy[31..])
+                URL_SAFE_NO_PAD.encode(&xy[..31]),
+                URL_SAFE_NO_PAD.encode(&xy[31..])
             ),
             format!(
                 r#"{{"kty":"EC","crv":"P-256","x":"{}","y":"{}"}}"#,
-                b64(&xy[..33]),
-                b64(&xy[33..])
+                URL_SAFE_NO_PAD.encode(&xy[..33]),
+                URL_SAFE_NO_PAD.encode(&xy[33..])
             ),
             format!(
                 r#"{{"kty":"EC","crv":"P-256","x":"{}","y":"{}","d":{}}}"#,

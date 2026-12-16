@@ -1,6 +1,6 @@
 //! Concat KDF shared by the ECDH-ES key agreement modes.
 
-use ct_codecs::{Base64UrlSafeNoPadding, Decoder};
+use base64_turbo::URL_SAFE_NO_PAD;
 use hmac_sha256::Hash as SHA256;
 use zeroize::Zeroizing;
 
@@ -57,12 +57,10 @@ fn concat_kdf(shared_secret: &[u8], key_len: usize, alg: &str, apu: &[u8], apv: 
 /// A missing parameter counts as empty.
 /// The values must differ when both are present, even if both are empty.
 fn party_info(header: &JWEHeader) -> Result<(Vec<u8>, Vec<u8>), Error> {
-    let decode = |value: &Option<String>| -> Result<Vec<u8>, Error> {
-        match value {
-            None => Ok(Vec::new()),
-            Some(value) => Ok(Base64UrlSafeNoPadding::decode_to_vec(value, None)
-                .map_err(|_| JWTError::InvalidJWEFormat)?),
-        }
+    let decode = |value: &Option<String>| {
+        URL_SAFE_NO_PAD
+            .decode(value.as_deref().unwrap_or_default())
+            .map_err(|_| JWTError::InvalidJWEFormat)
     };
     let apu = decode(&header.apu)?;
     let apv = decode(&header.apv)?;

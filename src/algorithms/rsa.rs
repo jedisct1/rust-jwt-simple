@@ -1,20 +1,21 @@
 #[cfg(any(feature = "pure-rust", target_arch = "wasm32", target_arch = "wasm64"))]
 use superboring as boring;
 
+use base64_turbo::URL_SAFE_NO_PAD;
 use boring::bn::BigNum;
 use boring::hash::MessageDigest;
 use boring::pkey::{PKey, Private, Public};
 use boring::rsa::{Padding, Rsa};
 use boring::sign::{Signer, Verifier};
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+use ct_codecs::{Base64UrlSafeNoPadding, Encoder}; // constant-time, for private keys
 use hmac_sha1_compact::Hash as SHA1;
 use hmac_sha256::Hash as SHA256;
 use serde::{de::DeserializeOwned, Serialize};
 use zeroize::Zeroizing;
 
 use crate::algorithms::jwk::{
-    encode, encode_secret, rsa_modulus, rsa_private_integer, rsa_thumbprint, Jwk, JwkDescriptor,
-    JwkMembers, KeyRole, KeyType,
+    rsa_modulus, rsa_private_integer, rsa_thumbprint, Jwk, JwkDescriptor, JwkMembers, KeyRole,
+    KeyType,
 };
 use crate::claims::*;
 use crate::common::*;
@@ -184,8 +185,8 @@ pub(crate) fn rsa_public_key_to_jwk(
     descriptor: &JwkDescriptor,
     key_id: Option<&str>,
 ) -> String {
-    let n = encode(&rsa_pk.n().to_vec());
-    let e = encode(&rsa_pk.e().to_vec());
+    let n = URL_SAFE_NO_PAD.encode(rsa_pk.n().to_vec());
+    let e = URL_SAFE_NO_PAD.encode(rsa_pk.e().to_vec());
     let members = JwkMembers {
         n: Some(&n),
         e: Some(&e),
@@ -201,9 +202,11 @@ pub(crate) fn rsa_private_key_to_jwk(
 ) -> String {
     let parameters = private_parameters(rsa_sk)
         .expect("RSA private keys are checked for CRT parameters when they are constructed");
-    let [d, p, q, dp, dq, qi] = parameters.each_ref().map(|x| encode_secret(x));
-    let n = encode(&rsa_sk.n().to_vec());
-    let e = encode(&rsa_sk.e().to_vec());
+    let [d, p, q, dp, dq, qi] = parameters
+        .each_ref()
+        .map(|x| Zeroizing::new(Base64UrlSafeNoPadding::encode_to_string(x).unwrap()));
+    let n = URL_SAFE_NO_PAD.encode(rsa_sk.n().to_vec());
+    let e = URL_SAFE_NO_PAD.encode(rsa_sk.e().to_vec());
     let members = JwkMembers {
         n: Some(&n),
         e: Some(&e),
@@ -281,7 +284,7 @@ impl RSAPublicKey {
     }
 
     fn thumbprint(&self, hash: impl Fn(&[u8]) -> Vec<u8>) -> String {
-        Base64UrlSafeNoPadding::encode_to_string(hash(&self.to_der().unwrap())).unwrap()
+        URL_SAFE_NO_PAD.encode(hash(&self.to_der().unwrap()))
     }
 }
 
@@ -1739,7 +1742,7 @@ mod tests {
     use crate::algorithms::rsa_test_keys::{
         der_from_pem, key_2048, TestKey, KEYS, OPENSSL_RS256_JWT_1024,
     };
-    use crate::algorithms::test_util::{error_of, unb64};
+    use crate::algorithms::test_util::error_of;
 
     fn assert_policy_error(key: &TestKey, error: JWTError, private: bool) {
         assert!(
@@ -1831,7 +1834,9 @@ mod tests {
         let mut verifier = Verifier::new(MessageDigest::sha256(), &pkey).unwrap();
         verifier.set_rsa_padding(Padding::PKCS1).unwrap();
         verifier.update(signed.as_bytes()).unwrap();
-        assert!(verifier.verify(&unb64(signature)).unwrap());
+        assert!(verifier
+            .verify(&URL_SAFE_NO_PAD.decode(signature).unwrap())
+            .unwrap());
     }
 
     #[test]
@@ -1893,9 +1898,7 @@ mod jwk_tests {
     use crate::algorithms::jwk::MAX_JWK_LENGTH;
     use crate::algorithms::jwk_test_vectors;
     use crate::algorithms::rsa_test_keys::{der_from_pem, key_2048, KEYS, THREE_PRIME_PEM};
-    use crate::algorithms::test_util::{
-        b64, error_of, json as value, member_bytes, pem, with, without,
-    };
+    use crate::algorithms::test_util::{error_of, json as value, member_bytes, pem, with, without};
 
     const RFC7517_PRIVATE: &str = r#"{"kty":"RSA",
         "n":"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw",
@@ -1996,7 +1999,11 @@ mod jwk_tests {
         let n = member_bytes(&public_jwk, "n");
         assert!(n[0] & 0x80 != 0);
 
-        let padded = with(&public_jwk, "n", b64(&[&[0][..], &n].concat()).into());
+        let padded = with(
+            &public_jwk,
+            "n",
+            URL_SAFE_NO_PAD.encode([&[0][..], &n].concat()).into(),
+        );
         let key = RS256PublicKey::from_jwk(&padded).unwrap();
         assert_eq!(key.to_jwk(), public_jwk);
         assert_eq!(
@@ -2009,8 +2016,14 @@ mod jwk_tests {
         let mut low = n.clone();
         low[0] &= 0x7f;
         for (case, bad_n) in [
-            ("two zero bytes", b64(&[&[0, 0][..], &n].concat())),
-            ("unneeded zero byte", b64(&[&[0][..], &low].concat())),
+            (
+                "two zero bytes",
+                URL_SAFE_NO_PAD.encode([&[0, 0][..], &n].concat()),
+            ),
+            (
+                "unneeded zero byte",
+                URL_SAFE_NO_PAD.encode([&[0][..], &low].concat()),
+            ),
             ("empty", "".into()),
             ("zero", "AA".into()),
             ("zero on two bytes", "AAA".into()),
@@ -2025,14 +2038,18 @@ mod jwk_tests {
                 case
             );
         }
-        let low = with(&public_jwk, "n", b64(&low).into());
+        let low = with(&public_jwk, "n", URL_SAFE_NO_PAD.encode(&low).into());
         assert!(matches!(
             error_of(RS256PublicKey::from_jwk(&low)),
             JWTError::WeakKey
         ));
 
         let private_jwk = rsa_2048().to_jwk();
-        let padded = with(&private_jwk, "n", b64(&[&[0][..], &n].concat()).into());
+        let padded = with(
+            &private_jwk,
+            "n",
+            URL_SAFE_NO_PAD.encode([&[0][..], &n].concat()).into(),
+        );
         let key_pair = RS256KeyPair::from_jwk(&padded).unwrap();
         assert_eq!(key_pair.to_jwk(), private_jwk);
     }
@@ -2065,7 +2082,10 @@ mod jwk_tests {
             let rsa_sk = Rsa::<Private>::private_key_from_pem(key.private_pem.as_bytes());
             let n = rsa_sk.unwrap().n().to_vec();
             assert_eq!(bit_length(&n), key.bits);
-            let jwk = format!(r#"{{"kty":"RSA","n":"{}","e":"AQAB"}}"#, b64(&n));
+            let jwk = format!(
+                r#"{{"kty":"RSA","n":"{}","e":"AQAB"}}"#,
+                URL_SAFE_NO_PAD.encode(&n)
+            );
             let res = RS256PublicKey::from_jwk(&jwk);
             let as_expected = match key.bits {
                 2048..=4096 => res.is_ok(),
@@ -2117,9 +2137,12 @@ mod jwk_tests {
             let mut corrupted = x.clone();
             *corrupted.last_mut().unwrap() ^= 2;
             for (case, x) in [
-                ("padded", b64(&[&[0][..], &x].concat()).into()),
-                ("corrupted", b64(&corrupted).into()),
-                ("oversized", b64(&[0x55u8; 513]).into()),
+                (
+                    "padded",
+                    URL_SAFE_NO_PAD.encode([&[0][..], &x].concat()).into(),
+                ),
+                ("corrupted", URL_SAFE_NO_PAD.encode(&corrupted).into()),
+                ("oversized", URL_SAFE_NO_PAD.encode([0x55u8; 513]).into()),
                 ("null", serde_json::Value::Null),
             ] {
                 assert!(rejected(&with(&private_jwk, name, x)), "{} {}", case, name);
@@ -2231,7 +2254,7 @@ mod jwk_tests {
                 padded_moduli += 1;
                 assert_eq!(n[0], 0);
                 assert_eq!(exported_n, n[1..]);
-                let unpadded = with(&text, "n", b64(&n[1..]).into());
+                let unpadded = with(&text, "n", URL_SAFE_NO_PAD.encode(&n[1..]).into());
                 let thumbprint = |jwk: &str| {
                     if jwk.contains("PS256") {
                         PS256PublicKey::from_jwk(jwk).unwrap().jwk_thumbprint()

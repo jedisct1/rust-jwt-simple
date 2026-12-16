@@ -44,9 +44,9 @@ pub(crate) fn key_2048() -> &'static TestKey {
 }
 
 pub(crate) fn der_from_pem(pem: &str) -> Vec<u8> {
-    use ct_codecs::{Base64, Decoder};
+    use base64_turbo::STANDARD;
     let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
-    Base64::decode_to_vec(b64, None).unwrap()
+    STANDARD.decode(b64).unwrap()
 }
 
 /// An RS256 token signed by `openssl dgst -sha256 -sign` with the 1024-bit key.

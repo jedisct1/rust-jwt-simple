@@ -15,7 +15,7 @@ mod rsa;
 #[cfg(test)]
 mod rsa_test_keys;
 #[cfg(test)]
-mod test_util;
+pub(crate) mod test_util;
 #[cfg(feature = "uov")]
 mod uov;
 

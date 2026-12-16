@@ -1,10 +1,11 @@
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+use base64_turbo::URL_SAFE_NO_PAD;
+use ct_codecs::{Base64UrlSafeNoPadding, Encoder}; // constant-time, for private keys
 use serde::{de::DeserializeOwned, Serialize};
 use superboring::fndsa::{Algorithm, FnDsaPrivateKey, FnDsaPublicKey};
+use zeroize::Zeroizing;
 
 use crate::algorithms::jwk::{
-    decode_fixed, decode_secret, encode, encode_secret, is_encoding_of, thumbprint, Jwk,
-    JwkDescriptor, JwkMembers, KeyRole, KeyType,
+    decode_fixed, decode_secret, thumbprint, Jwk, JwkDescriptor, JwkMembers, KeyRole, KeyType,
 };
 use crate::claims::*;
 use crate::common::*;
@@ -44,11 +45,8 @@ impl FNDSAPublicKey {
         algorithm: Algorithm,
     ) -> Result<(Self, Option<String>), Error> {
         let jwk = Jwk::parse(jwk, &fndsa_jwk_descriptor(alg, KeyRole::SignaturePublic))?;
-        let mut raw = vec![0u8; algorithm.public_key_bytes()];
-        ensure!(
-            decode_fixed(jwk.public(), &mut raw),
-            JWTError::InvalidPublicKey
-        );
+        let raw = decode_fixed(jwk.public(), algorithm.public_key_bytes())
+            .ok_or(JWTError::InvalidPublicKey)?;
         Ok((
             Self::from_bytes(algorithm, &raw)?,
             jwk.kid().map(Into::into),
@@ -56,7 +54,7 @@ impl FNDSAPublicKey {
     }
 
     pub(crate) fn to_jwk(&self, alg: &'static str, key_id: Option<&str>) -> String {
-        let public = encode(&self.to_bytes());
+        let public = URL_SAFE_NO_PAD.encode(self.to_bytes());
         let members = JwkMembers {
             public: Some(&public),
             ..Default::default()
@@ -68,7 +66,7 @@ impl FNDSAPublicKey {
         thumbprint(&[
             ("alg", alg),
             ("kty", "AKP"),
-            ("pub", &encode(&self.to_bytes())),
+            ("pub", &URL_SAFE_NO_PAD.encode(self.to_bytes())),
         ])
     }
 }
@@ -137,15 +135,17 @@ impl FNDSAKeyPair {
             .ok_or(JWTError::InvalidKeyPair)?;
         let key_pair = Self::from_bytes(algorithm, &sk)?;
         ensure!(
-            is_encoding_of(jwk.public(), &key_pair.public_key().to_bytes()),
+            jwk.public() == URL_SAFE_NO_PAD.encode(key_pair.public_key().to_bytes()),
             JWTError::InvalidKeyPair
         );
         Ok((key_pair, jwk.kid().map(Into::into)))
     }
 
     pub(crate) fn to_jwk(&self, alg: &'static str, key_id: Option<&str>) -> String {
-        let public = encode(&self.public_key().to_bytes());
-        let private = encode_secret(self.fndsa_sk.as_bytes());
+        let public = URL_SAFE_NO_PAD.encode(self.public_key().to_bytes());
+        let private = Zeroizing::new(
+            Base64UrlSafeNoPadding::encode_to_string(self.fndsa_sk.as_bytes()).unwrap(),
+        );
         let members = JwkMembers {
             public: Some(&public),
             private: Some(&private),
@@ -212,10 +212,7 @@ pub trait FNDSAPublicKeyLike {
 
     fn create_key_id(&mut self) -> &str {
         self.set_key_id(
-            Base64UrlSafeNoPadding::encode_to_string(hmac_sha256::Hash::hash(
-                &self.public_key().to_bytes(),
-            ))
-            .unwrap(),
+            URL_SAFE_NO_PAD.encode(hmac_sha256::Hash::hash(&self.public_key().to_bytes())),
         );
         self.key_id().as_ref().map(|x| x.as_str()).unwrap()
     }
@@ -380,7 +377,7 @@ impl FNDSA512PublicKey {
 mod jwk_tests {
     use super::*;
     use crate::algorithms::jwk_test_vectors;
-    use crate::algorithms::test_util::{b64, error_of, json as value, with, without};
+    use crate::algorithms::test_util::{error_of, json as value, with, without};
     use crate::algorithms::MLDSA44KeyPair;
 
     #[test]
@@ -415,7 +412,11 @@ mod jwk_tests {
         let pk = key_pair.public_key().to_bytes();
         let out_of_range = [&pk[..1], &vec![0xff; pk.len() - 1]].concat();
         for jwk in [
-            with(&public_jwk, "pub", b64(&out_of_range).into()),
+            with(
+                &public_jwk,
+                "pub",
+                URL_SAFE_NO_PAD.encode(&out_of_range).into(),
+            ),
             without(&public_jwk, &["alg"]),
             with(&public_jwk, "alg", "FN-DSA-512 ".into()),
             with(&public_jwk, "alg", "ML-DSA-44".into()),
@@ -452,7 +453,8 @@ mod jwk_tests {
         let other = FNDSA512KeyPair::generate();
         let private_jwk = key_pair.to_jwk();
         let sk = key_pair.to_bytes();
-        let with_private = |private: &[u8]| with(&private_jwk, "priv", b64(private).into());
+        let with_private =
+            |private: &[u8]| with(&private_jwk, "priv", URL_SAFE_NO_PAD.encode(private).into());
         let mut wrong_hash = sk.clone();
         *wrong_hash.last_mut().unwrap() ^= 1;
         let other_public = value(&other.to_jwk())["pub"].clone();
@@ -509,6 +511,6 @@ mod jwk_tests {
         let mut public_key = public_key;
         let key_id = public_key.create_key_id().to_string();
         let raw_hash = hmac_sha256::Hash::hash(&public_key.to_bytes());
-        assert_eq!(key_id, b64(&raw_hash));
+        assert_eq!(key_id, URL_SAFE_NO_PAD.encode(raw_hash));
     }
 }

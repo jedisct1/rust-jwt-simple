@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
+use base64_turbo::URL_SAFE_NO_PAD;
 use coarsetime::{Duration, UnixTimeStamp};
-use ct_codecs::{Base64UrlSafeNoPadding, Decoder, Encoder, Hex};
+use ct_codecs::{Decoder, Hex};
 use rand::Rng;
 
 use crate::{claims::DEFAULT_TIME_TOLERANCE_SECS, error::*};
@@ -188,21 +189,7 @@ impl KeyMetadata {
         certificate_sha1_thumbprint: impl ToString,
     ) -> Result<Self, Error> {
         let thumbprint = certificate_sha1_thumbprint.to_string();
-        let mut bin = [0u8; 20];
-        if thumbprint.len() == 40 {
-            ensure!(
-                Hex::decode(&mut bin, &thumbprint, None)?.len() == bin.len(),
-                JWTError::InvalidCertThumprint
-            );
-            let thumbprint = Base64UrlSafeNoPadding::encode_to_string(bin)?;
-            self.certificate_sha1_thumbprint = Some(thumbprint);
-            return Ok(self);
-        }
-        ensure!(
-            Base64UrlSafeNoPadding::decode(&mut bin, &thumbprint, None)?.len() == bin.len(),
-            JWTError::InvalidCertThumprint
-        );
-        self.certificate_sha1_thumbprint = Some(thumbprint);
+        self.certificate_sha1_thumbprint = Some(base64url_thumbprint::<20>(thumbprint)?);
         Ok(self)
     }
 
@@ -212,21 +199,41 @@ impl KeyMetadata {
         certificate_sha256_thumbprint: impl ToString,
     ) -> Result<Self, Error> {
         let thumbprint = certificate_sha256_thumbprint.to_string();
-        let mut bin = [0u8; 32];
-        if thumbprint.len() == 64 {
-            ensure!(
-                Hex::decode(&mut bin, &thumbprint, None)?.len() == bin.len(),
-                JWTError::InvalidCertThumprint
-            );
-            let thumbprint = Base64UrlSafeNoPadding::encode_to_string(bin)?;
-            self.certificate_sha256_thumbprint = Some(thumbprint);
-            return Ok(self);
-        }
-        ensure!(
-            Base64UrlSafeNoPadding::decode(&mut bin, &thumbprint, None)?.len() == bin.len(),
-            JWTError::InvalidCertThumprint
-        );
-        self.certificate_sha256_thumbprint = Some(thumbprint);
+        self.certificate_sha256_thumbprint = Some(base64url_thumbprint::<32>(thumbprint)?);
         Ok(self)
     }
+}
+
+/// Certificate thumbprints can be given in hex, but tokens need them in base64url.
+fn base64url_thumbprint<const N: usize>(thumbprint: String) -> Result<String, Error> {
+    if thumbprint.len() == 2 * N {
+        let mut bin = [0u8; N];
+        Hex::decode(&mut bin, &thumbprint, None)?;
+        return Ok(URL_SAFE_NO_PAD.encode(bin));
+    }
+    ensure!(
+        URL_SAFE_NO_PAD.decode(&thumbprint)?.len() == N,
+        JWTError::InvalidCertThumprint
+    );
+    Ok(thumbprint)
+}
+
+#[test]
+fn certificate_thumbprints() {
+    let b64 = |len| URL_SAFE_NO_PAD.encode(vec![1u8; len]);
+    let with_thumbprints = |sha1: String, sha256: String| {
+        KeyMetadata::default()
+            .with_certificate_sha1_thumbprint(sha1)?
+            .with_certificate_sha256_thumbprint(sha256)
+    };
+    for metadata in [
+        with_thumbprints("01".repeat(20), "01".repeat(32)),
+        with_thumbprints(b64(20), b64(32)),
+    ] {
+        let metadata = metadata.unwrap();
+        assert_eq!(metadata.certificate_sha1_thumbprint, Some(b64(20)));
+        assert_eq!(metadata.certificate_sha256_thumbprint, Some(b64(32)));
+    }
+    assert!(with_thumbprints(b64(32), b64(32)).is_err());
+    assert!(with_thumbprints(b64(20), b64(20)).is_err());
 }
