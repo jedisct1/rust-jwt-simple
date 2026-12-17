@@ -65,8 +65,8 @@ It supports signing with JWS, encryption with JWE, and custom claims, while avoi
 | `ML-DSA-44`        | ML-DSA-44 (FIPS 204, post-quantum)    |
 | `ML-DSA-65`        | ML-DSA-65 (FIPS 204, post-quantum)    |
 | `ML-DSA-87`        | ML-DSA-87 (FIPS 204, post-quantum)    |
-| `FN-DSA-512`       | FN-DSA-512 (Falcon, experimental)     |
-| `UOV-Is`           | uov-Is (multivariate, experimental)   |
+| `FN-DSA-512`       | FN-DSA-512 (Falcon, post-quantum)     |
+| `UOV-Is`           | uov-Is (multivariate, post-quantum)   |
 
 JWE (JSON Web Encryption) is also supported with the following key management algorithms:
 
@@ -220,7 +220,7 @@ let public_key = key_pair.public_key();
 FN-DSA is the upcoming NIST standard (FIPS 206) based on Falcon, another post-quantum signature scheme.
 Its signatures are much smaller than ML-DSA's: 666 bytes for FN-DSA-512, instead of 2420 bytes for ML-DSA-44.
 
-Support for it is experimental, and requires the `fn-dsa` Cargo feature:
+Support for it requires the `fn-dsa` Cargo feature:
 
 ```toml
 [dependencies]
@@ -245,10 +245,11 @@ And signing (not verification) is much slower on WebAssembly, where floating-poi
 
 #### UOV
 
-UOV is another post-quantum signature scheme, with tiny signatures: 96 bytes for uov-Is, instead of 2420 bytes for ML-DSA-44.
+UOV is another post-quantum signature scheme, with high performance and tiny signatures: 96 bytes for uov-Is, instead of 2420 bytes for ML-DSA-44.
+
 The catch is the public key, which takes 412,160 bytes.
 
-Support for it is experimental, and requires the `uov` Cargo feature:
+Support for it requires the `uov` Cargo feature:
 
 ```toml
 [dependencies]
