@@ -1,15 +1,11 @@
-#[rustfmt::skip]
-#[allow(dead_code)]
-mod uov_impl;
-
 use std::convert::TryInto;
 
 use base64_turbo::URL_SAFE_NO_PAD;
 use ct_codecs::{Base64UrlSafeNoPadding, Encoder}; // constant-time, for private keys
 use serde::{de::DeserializeOwned, Serialize};
+use uov_signatures::{Params, PublicKey, SecretKey, UOV_IS};
 use zeroize::Zeroizing;
 
-use self::uov_impl::{Params, PublicKey, SecretKey, UOV_IS};
 use crate::algorithms::jwk::{
     decode_fixed, decode_secret, thumbprint, Jwk, JwkDescriptor, JwkMembers, KeyRole, KeyType,
     MAX_JWK_LENGTH,
@@ -123,12 +119,8 @@ impl UOVKeyPair {
         Ok(Self::new(params.keypair_from_seed(seed)))
     }
 
-    fn seed(&self) -> &[u8] {
-        &self.sk.as_bytes()[..SEED_LEN]
-    }
-
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.seed().to_vec()
+        self.sk.seed().to_vec()
     }
 
     pub fn public_key(&self) -> UOVPublicKey {
@@ -164,7 +156,7 @@ impl UOVKeyPair {
     pub(crate) fn to_jwk(&self, alg: &'static str, key_id: Option<&str>) -> String {
         let public = URL_SAFE_NO_PAD.encode(self.pk.as_bytes());
         let private =
-            Zeroizing::new(Base64UrlSafeNoPadding::encode_to_string(self.seed()).unwrap());
+            Zeroizing::new(Base64UrlSafeNoPadding::encode_to_string(self.sk.seed()).unwrap());
         let members = JwkMembers {
             public: Some(&public),
             private: Some(&private),
@@ -388,7 +380,6 @@ impl UOVIsPublicKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ct_codecs::{Decoder, Hex};
 
     use crate::algorithms::jwk_test_vectors;
     use crate::algorithms::test_util::{error_of, json as value, member_bytes, with};
@@ -413,51 +404,6 @@ mod tests {
             .unwrap();
         assert_eq!(claims.subject.as_deref(), Some("pinned vector"));
     }
-
-    /// Entry 0 of pqov's uov-Is KAT, from pqov commit 7409e03.
-    #[test]
-    fn pqov_kat() {
-        let hex = |s: &str| Hex::decode_to_vec(s, None).unwrap();
-        let seed = hex("7c9935a0b07694aa0c6d10e4db6b1add2fd81a25ccb148032dcd739936737f2d");
-        let msg = hex("d81c4d8d734fcbfbeade3d3f8a039faa2a2c9957e835ad55b22e75bf57bb556ac8");
-        let sig = hex(
-            "a355a5e07ae95394b9d6f2ffd2323583f62d9673b4410d8702c697ee0f36156da6b3e34deb043c63d85c1b9c3cae7c9f\
-             a01aca369305a93a592401cc35f807395e99d24b4f54f6be3ec9c0ff1a9017a48626ed79d451140800e03b59b956f821",
-        );
-        let key_pair = UOVIsKeyPair::from_bytes(&seed).unwrap();
-        let public_key = key_pair.public_key();
-        assert_eq!(
-            Hex::encode_to_string(hmac_sha256::Hash::hash(&public_key.to_bytes())).unwrap(),
-            "23fd21df1a5db461a200e1987c3429e679122c5a27fe0085e0efbb2fbfaa0b71"
-        );
-        public_key.pk.verify(&msg, &sig).unwrap();
-
-        // With the reference's salt, signing must give the reference's signature.
-        let salt = &sig[sig.len() - 16..];
-        let resigned = key_pair.key_pair.sk.sign(&msg, &mut FixedSalt(salt));
-        assert_eq!(resigned.unwrap(), sig);
-    }
-
-    struct FixedSalt<'a>(&'a [u8]);
-
-    impl rand::TryRng for FixedSalt<'_> {
-        type Error = core::convert::Infallible;
-
-        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-            unimplemented!()
-        }
-
-        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-            unimplemented!()
-        }
-
-        fn try_fill_bytes(&mut self, out: &mut [u8]) -> Result<(), Self::Error> {
-            out.copy_from_slice(self.0);
-            Ok(())
-        }
-    }
-
-    impl rand::TryCryptoRng for FixedSalt<'_> {}
 
     #[test]
     fn raw_keys() {

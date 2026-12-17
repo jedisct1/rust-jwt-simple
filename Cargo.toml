@@ -13,7 +13,6 @@ readme = "README.md"
 include = ["src/**/*.rs", "benches/**/*.rs", "README.md", "LICENSE", "Cargo.toml"]
 
 [dependencies]
-aes = { version = "0.9.4", optional = true }
 anyhow = "1.0.105"
 base64-turbo = "0.6.2"
 blake2b_simd = "1.0.5"
@@ -29,8 +28,8 @@ p384 = { version = "0.14.0", features = ["ecdsa", "std", "pkcs8", "pem"] }
 rand = "0.10.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-shake = { version = "0.1.0", optional = true }
 thiserror = "2.0.21"
+uov-signatures = { version = "0.9.3", optional = true }
 zeroize = "1.9.2"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))'.dependencies]
@@ -52,7 +51,7 @@ optimal = ["boring"]
 # Note: to emulate boringssl, "default-features = false" is required in addition to "pure-rust".
 pure-rust = ["superboring"]
 # Experimental: UOV isn't standardized yet, and key formats may change.
-uov = ["dep:aes", "dep:shake"]
+uov = ["dep:uov-signatures"]
 wasi-abi2 = ["coarsetime/wasi-abi2"]
 wasi-crypto = ["superboring?/wasi-crypto"]
 

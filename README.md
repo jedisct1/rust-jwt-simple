@@ -255,6 +255,8 @@ Support for it is experimental, and requires the `uov` Cargo feature:
 jwt-simple = { version = "0.15", features = ["uov"] }
 ```
 
+On WebAssembly, it needs a runtime with SIMD support.
+
 ```rust
 use jwt_simple::prelude::*;
 

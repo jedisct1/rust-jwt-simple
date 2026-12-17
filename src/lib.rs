@@ -244,6 +244,7 @@
 //! The catch is the public key, which takes 412,160 bytes.
 //!
 //! Support for it is experimental, and requires the `uov` Cargo feature.
+//! On WebAssembly, it needs a runtime with SIMD support.
 //!
 //! ```rust,ignore
 //! use jwt_simple::prelude::*;
