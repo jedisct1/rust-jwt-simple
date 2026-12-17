@@ -17,12 +17,12 @@ aes = { version = "0.9.4", optional = true }
 anyhow = "1.0.105"
 base64-turbo = "0.6.2"
 blake2b_simd = "1.0.5"
-coarsetime = "0.1.38"
+coarsetime = "0.1.39"
 ct-codecs = "1.1.8"
 ed25519-compact = { version = "2.6.1", features = ["pem"] }
-hmac-sha1-compact = "1.1.9"
-hmac-sha256 = { version = "1.1.15", features = ["traits011"] }
-hmac-sha512 = { version = "1.1.13", features = ["traits011", "sha384"] }
+hmac-sha1-compact = "1.1.10"
+hmac-sha256 = { version = "1.1.17", features = ["traits011"] }
+hmac-sha512 = { version = "1.1.15", features = ["traits011", "sha384"] }
 k256 = { version = "0.14.0", features = ["ecdsa", "std", "pkcs8", "pem"] }
 p256 = { version = "0.14.0", features = ["ecdsa", "std", "pkcs8", "pem", "ecdh"] }
 p384 = { version = "0.14.0", features = ["ecdsa", "std", "pkcs8", "pem"] }
@@ -34,14 +34,14 @@ thiserror = "2.0.21"
 zeroize = "1.9.2"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))'.dependencies]
-boring = { version = "5.6.1", optional = true, features = ["mldsa"] }
+boring = { version = "5.7.2", optional = true, features = ["mldsa"] }
 superboring = { version = "0.1.19", optional = true }
 
 [target.'cfg(any(target_arch = "wasm32", target_arch = "wasm64"))'.dependencies]
 superboring = "0.1.19"
 
 [dev-dependencies]
-benchmark-simple = "0.2.0"
+benchmark-simple = "0.2.1"
 
 [features]
 default = ["optimal", "jwe"]
