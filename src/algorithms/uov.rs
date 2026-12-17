@@ -288,6 +288,14 @@ impl UOVIsKeyPair {
         }
     }
 
+    /// Export the public key in a compressed format: 66,576 bytes instead of 412,160.
+    ///
+    /// Load it with [`UOVIsPublicKey::from_bytes`].
+    /// This is as slow as generating a key pair, so call it once and keep the result.
+    pub fn compressed_public_key(&self) -> Vec<u8> {
+        self.key_pair.sk.compressed_public_key()
+    }
+
     pub fn generate() -> Self {
         UOVIsKeyPair {
             key_pair: UOVKeyPair::generate(&UOV_IS),
@@ -342,6 +350,7 @@ impl UOVPublicKeyLike for UOVIsPublicKey {
 }
 
 impl UOVIsPublicKey {
+    /// Import a public key, compressed or not.
     pub fn from_bytes(raw: &[u8]) -> Result<Self, Error> {
         Ok(UOVIsPublicKey {
             pk: UOVPublicKey::from_bytes(&UOV_IS, raw)?,
@@ -419,6 +428,15 @@ mod tests {
             error_of(UOVIsKeyPair::from_bytes(&[0; SEED_LEN - 1])),
             JWTError::InvalidKeyPair
         ));
+    }
+
+    #[test]
+    fn compressed_public_key() {
+        let key_pair = UOVIsKeyPair::generate();
+        let compressed = key_pair.compressed_public_key();
+        assert_eq!(compressed.len(), 66_576);
+        let public_key = UOVIsPublicKey::from_bytes(&compressed).unwrap();
+        assert!(public_key.to_bytes() == key_pair.public_key().to_bytes());
     }
 
     #[test]

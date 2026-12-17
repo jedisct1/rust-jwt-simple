@@ -247,7 +247,7 @@ And signing (not verification) is much slower on WebAssembly, where floating-poi
 
 UOV is another post-quantum signature scheme, with high performance and tiny signatures: 96 bytes for uov-Is, instead of 2420 bytes for ML-DSA-44.
 
-The catch is the public key, which takes 412,160 bytes.
+The catch is the public key, which takes 412,160 bytes, or 66,576 bytes once compressed.
 
 Support for it requires the `uov` Cargo feature:
 
@@ -266,7 +266,13 @@ let key_pair = UOVIsKeyPair::generate();
 
 // a public key can be extracted from a key pair:
 let public_key = key_pair.public_key();
+
+// it can also be exported in a compressed format, and loaded the usual way:
+let compressed = key_pair.compressed_public_key();
+let public_key = UOVIsPublicKey::from_bytes(&compressed)?;
 ```
+
+JSON Web Keys always include the full public key.
 
 UOV isn't standardized yet, and no JOSE identifier has been registered for it, so the `UOV-Is` name and the key formats may change.
 
