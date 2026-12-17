@@ -43,7 +43,7 @@ superboring = "0.1.19"
 benchmark-simple = "0.2.1"
 
 [features]
-default = ["optimal", "jwe"]
+default = ["optimal", "jwe", "uov"]
 # Experimental until FIPS 206 is out: key and signature formats may still change.
 fn-dsa = ["superboring/fn-dsa"]
 jwe = []
