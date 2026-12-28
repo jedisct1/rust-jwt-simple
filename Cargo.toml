@@ -14,11 +14,11 @@ include = ["src/**/*.rs", "benches/**/*.rs", "README.md", "LICENSE", "Cargo.toml
 
 [dependencies]
 anyhow = "1.0.105"
-base64-turbo = "0.6.2"
+base64-turbo = "0.6.3"
 blake2b_simd = "1.0.5"
 coarsetime = "0.1.39"
 ct-codecs = "1.1.8"
-ed25519-compact = { version = "2.6.1", features = ["pem"] }
+ed25519-compact = { version = "2.8.0", features = ["pem"] }
 hmac-sha1-compact = "1.1.10"
 hmac-sha256 = { version = "1.1.17", features = ["traits011"] }
 hmac-sha512 = { version = "1.1.15", features = ["traits011", "sha384"] }
@@ -28,8 +28,8 @@ p384 = { version = "0.14.0", features = ["ecdsa", "std", "pkcs8", "pem"] }
 rand = "0.10.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-thiserror = "2.0.21"
-uov-signatures = { version = "0.9.7", optional = true }
+thiserror = "2.0.27"
+uov-signatures = { version = "0.9.8", optional = true }
 zeroize = "1.9.2"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_arch = "wasm64")))'.dependencies]
