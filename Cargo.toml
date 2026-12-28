@@ -14,7 +14,7 @@ include = ["src/**/*.rs", "benches/**/*.rs", "README.md", "LICENSE", "Cargo.toml
 
 [dependencies]
 anyhow = "1.0.105"
-base64-turbo = "0.6.3"
+base64-turbo = "0.7.0"
 blake2b_simd = "1.0.5"
 coarsetime = "0.1.39"
 ct-codecs = "1.1.8"
